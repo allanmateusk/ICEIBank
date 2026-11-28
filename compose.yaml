@@ -1,5 +1,24 @@
 name: iceibank-sprint2
 services:
+  localstack:
+    image: ${LOCALSTACK_IMAGE:-localstack/localstack:4.14.0}
+    ports:
+      - "127.0.0.1:4566:4566"
+    environment:
+      SERVICES: sns,sqs,s3,dynamodb,lambda,iam,apigateway,logs,sts
+      AWS_DEFAULT_REGION: us-east-1
+      LOCALSTACK_AUTH_TOKEN: ${LOCALSTACK_AUTH_TOKEN:-}
+      LAMBDA_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME}_default
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./localstack:/scripts:ro
+      - ./serverless:/serverless:ro
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:4566/_localstack/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
     ports:
