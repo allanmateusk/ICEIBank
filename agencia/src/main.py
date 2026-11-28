@@ -8,7 +8,8 @@ Rodar cada agência com um AGENCIA_ID diferente:
 
 Docs interativas: http://localhost:400X/docs
 """
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -27,6 +28,7 @@ from .services.bully import Bully, router as bully_router
 async def lifespan(app):
     iniciar_banco()
     estado.carregar()
+    coordenador.recuperar()
     broker = Mensageria(estado.ID_AGENCIA, transferencias_controller.consumir)
     app.state.mensageria = broker
     transferencias_controller.broker_ativo = broker
@@ -34,9 +36,13 @@ async def lifespan(app):
     app.state.bully = Bully(estado.ID_AGENCIA, estado.relogio, estado.registro)
     app.state.cliente_2pc = coordenador.novo_cliente()
     await app.state.bully.iniciar()
+    manutencao = asyncio.create_task(coordenador.manutencao(app.state.cliente_2pc))
     try:
         yield
     finally:
+        manutencao.cancel()
+        with suppress(asyncio.CancelledError):
+            await manutencao
         await app.state.bully.fechar()
         await app.state.cliente_2pc.aclose()
         await broker.fechar()

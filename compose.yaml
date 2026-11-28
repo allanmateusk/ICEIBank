@@ -44,6 +44,7 @@ services:
       ESTADO_DIR: /app/data
       PASTA_DADOS: /app/data
       AGENCIA_ID: "0"
+      FALHA_2PC: ${FALHA_2PC_0:-}
       PORT: "4000"
       AGENCIA_0_URL: http://agencia-0:4000
       AGENCIA_1_URL: http://agencia-1:4001
@@ -76,17 +77,20 @@ services:
     environment:
       <<: *agencia-env
       AGENCIA_ID: "1"
+      FALHA_2PC: ${FALHA_2PC_1:-}
       PORT: "4001"
     ports:
       - "127.0.0.1:4001:4001"
 
   agencia-2:
     <<: *agencia
+    restart: "${REINICIO_AGENCIA_2:-unless-stopped}"
     volumes:
       - agencia-2-data:/app/data
     environment:
       <<: *agencia-env
       AGENCIA_ID: "2"
+      FALHA_2PC: ${FALHA_2PC_2:-}
       PORT: "4002"
     ports:
       - "127.0.0.1:4002:4002"

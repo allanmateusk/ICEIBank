@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StrictInt
 from .. import banco, config, estado
 from ..esquemas import ValorIn
 from ..seguranca import requer_segredo_interno
+from .falhas import falhar
 from . import versao_conta
 
 router = APIRouter(prefix="/2pc", dependencies=[Depends(requer_segredo_interno)])
@@ -77,7 +78,10 @@ def preparar(pedido: Preparar):
         if not motivo and op.tipo == "DEBITO":
             conta["reservado"] = round(conta.get("reservado", 0) + op.valor, 2)
             versao_conta.atualizar(op.idConta)
-        return {**resposta, "vetorEnvio": estado.relogio.ao_enviar()}
+        voto = {**resposta, "vetorEnvio": estado.relogio.ao_enviar()}
+    if not motivo:
+        falhar("participante-apos-votar", pedido.txId)
+    return voto
 
 
 @router.post("/decidir")
@@ -97,6 +101,8 @@ def decidir(pedido: Decidir):
         if pedido.decisao == "COMMIT" and any(p["resposta"]["voto"] == "NAO" for p in operacoes):
             raise HTTPException(409, "COMMIT apos voto NAO.")
 
+        if any(p["estado"] == "PREPARADO" for p in operacoes):
+            falhar("participante-antes-de-aplicar", pedido.txId)
         for p in operacoes:
             if p["estado"] != "PREPARADO":
                 continue

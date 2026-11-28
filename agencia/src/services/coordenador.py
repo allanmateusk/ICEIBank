@@ -1,12 +1,14 @@
 """Coordenadora 2PC. Nenhum lock do snapshot atravessa uma chamada HTTP."""
 import asyncio
-import copy
+import logging
 import os
 from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 
+from . import participante
+from .falhas import falhar
 from .. import banco, config, estado
 from ..esquemas import TransferenciaIn
 from ..seguranca import requer_segredo_interno
@@ -121,8 +123,10 @@ async def coordenar(pedido: Pedido, request: Request):
     cliente = request.app.state.cliente_2pc
     votos = await asyncio.gather(*(votar(cliente, tid, a, op) for a, op in operacoes))
     motivos = [motivo for motivo in votos if motivo]
+    falhar("coordenador-antes-de-decidir", tid)
     with estado.transacao():
         gravar_decisao(tid, "ABORT" if motivos else "COMMIT", motivos)
+    falhar("coordenador-apos-decidir", tid)
     await entregar(cliente, tid)
     with estado.lock:
         return resumo(estado.coordenacoes[tid])
@@ -135,4 +139,48 @@ def status(tid: str):
         tx = estado.coordenacoes.get(tid)
         if not tx:
             raise HTTPException(404, "Coordenação desconhecida.")
-        return resumo(tx)
+        return {**resumo(tx), "vetorEnvio": estado.relogio.ao_enviar()}
+
+
+def recuperar():
+    for tid, tx in list(estado.coordenacoes.items()):
+        if tx["estado"] == "PREPARANDO":
+            with estado.transacao():
+                gravar_decisao(tid, "ABORT", ["Coordenação interrompida antes da decisão."])
+                evento("2PC_ABORTO_PRESUMIDO", tid)
+
+
+async def resolver_duvidas(cliente, bloqueadas):
+    with estado.lock:
+        duvidas = [(tid, p["coordenador"]) for tid, p in estado.participacoes.items()
+                   if any(op["estado"] == "PREPARADO" for op in p["operacoes"].values())]
+    bloqueadas.intersection_update(tid for tid, _ in duvidas)
+    for tid, coord in duvidas:
+        try:
+            resposta = await chamar(cliente, coord, f"/2pc/status/{tid}")
+        except httpx.HTTPError:
+            if tid not in bloqueadas:
+                evento("2PC_BLOQUEADA_AGUARDANDO_COORDENADOR", tid, coordenador=coord)
+                bloqueadas.add(tid)
+            continue
+        decisao = resposta["decisao"]
+        if decisao in ("ABORT", "COMMIT"):
+            with estado.lock:
+                if not estado.participacoes[tid]["decisao"]:
+                    participante.decidir(participante.Decidir(txId=tid, decisao=decisao,
+                                                              vetorEnvio=resposta["vetorEnvio"]))
+                    evento("2PC_RESOLVIDA_POR_CONSULTA", tid, decisao=decisao)
+
+
+async def manutencao(cliente):
+    bloqueadas = set()
+    while True:
+        try:
+            await resolver_duvidas(cliente, bloqueadas)
+            with estado.lock:
+                pendentes = [tid for tid, tx in estado.coordenacoes.items() if tx["estado"] == "DECIDIDA"]
+            for tid in pendentes:
+                await entregar(cliente, tid)
+        except Exception:
+            logging.exception("Falha na recuperação periódica do 2PC")
+        await asyncio.sleep(2)
