@@ -3,7 +3,8 @@ from uuid import UUID, uuid4
 from fastapi import Header, HTTPException, Request
 from .. import banco, config, estado
 from ..esquemas import EventoCredito, EventoResultado, TransferenciaIn
-from ..services.mensageria import BrokerIndisponivel, PublicacaoRecusada
+import httpx
+from ..services import coordenador as protocolo
 from ..services import versao_conta
 
 
@@ -14,90 +15,63 @@ def _id(chave):
         raise HTTPException(422, "Idempotency-Key deve ser um UUID.") from None
 
 
+async def enviar(request, agencia, rota, pedido):
+    try:
+        return await protocolo.chamar(request.app.state.cliente_2pc, agencia, rota,
+                                     pedido.model_dump(mode="json"), timeout=15)
+    except httpx.HTTPStatusError as erro:
+        if erro.response.status_code in (409, 422, 503):
+            raise HTTPException(erro.response.status_code, erro.response.json().get("detail")) from None
+        raise protocolo.indisponivel(str(pedido.txId)) from None
+    except httpx.HTTPError:
+        raise protocolo.indisponivel(str(pedido.txId)) from None
+
+
+@protocolo.router.post("/origem")
+async def iniciar_na_origem(pedido: protocolo.Pedido, request: Request):
+    tid = str(pedido.txId)
+    dados = pedido.model_dump(exclude={"txId"})
+    if config.agencia_responsavel(pedido.idOrigem) != estado.ID_AGENCIA:
+        raise HTTPException(409, "Partição de origem incorreta.")
+    with estado.transacao():
+        sync = getattr(request.state, "sincronizacao", None)
+        if tid in estado.sincronizacoes and sync is None:
+            raise HTTPException(409, "Chave já usada em sincronização.")
+        anterior = estado.transferencias.get(tid)
+        if anterior:
+            if anterior["pedido"] != dados:
+                raise HTTPException(409, "Chave reutilizada com outra transferência.")
+            if "coordenador" not in anterior:
+                return _resposta(anterior)
+            lider = anterior["coordenador"]
+        else:
+            if not banco.estado_duravel():
+                raise protocolo.indisponivel(tid)
+            if sync:
+                versao_conta.validar(estado.contas[pedido.idOrigem], sync.vetorBase, sync.sessaoServidor)
+            lider = request.app.state.bully.lider
+            if lider is None:
+                raise protocolo.indisponivel(tid)
+            estado.transferencias[tid] = {"pedido": dados, "transferenciaId": tid,
+                                         "status": "PENDENTE", "coordenador": lider}
+    # Fixar a coordenadora na origem impede que um retry seja iniciado por outra líder.
+    return await enviar(request, lider, "/2pc/coordenar", pedido)
+
+
 async def transferir(dados: TransferenciaIn, request: Request,
                      chave: str | None = Header(default=None, alias="Idempotency-Key")) -> dict:
     tid = _id(chave)
-    destino = config.agencia_responsavel(dados.idDestino)
-    broker = request.app.state.mensageria
-    sync = getattr(getattr(request, "state", None), "sincronizacao", None)
-    with estado.transacao():
-        # Os dois endpoints compartilham o namespace de idempotência. Caso
-        # contrário, um UUID já aplicado como saque ou depósito offline pode
-        # ser reaproveitado para debitar uma transferência distinta.
-        if tid in estado.sincronizacoes and sync is None:
-            raise HTTPException(409, "Chave ja utilizada em sincronizacao.")
-        anterior = estado.transferencias.get(tid)
-        if anterior:
-            if anterior["pedido"] != dados.model_dump():
-                raise HTTPException(409, "Chave ja utilizada com outra transferencia.")
-            return _resposta(anterior)
-        origem = estado.contas.get(dados.idOrigem)
-        if origem is None:
-            raise HTTPException(404, "Conta de origem nao encontrada nesta agencia.")
-        if sync is not None:
-            versao_conta.validar(origem, sync.vetorBase, sync.sessaoServidor)
-        versao_conta.exigir_disponivel(origem, dados.valor)
-        conta_destino = estado.contas.get(dados.idDestino) if destino == estado.ID_AGENCIA else None
-        if destino == estado.ID_AGENCIA and conta_destino is None:
-            raise HTTPException(404, "Conta de destino nao encontrada.")
-        if destino != estado.ID_AGENCIA and not broker.disponivel:
-            raise HTTPException(503, "Broker indisponivel. Nenhum debito foi aplicado.")
-        operacao = {"transferenciaId": tid, **dados.model_dump(), "pedido": dados.model_dump(),
-                    "status": "PUBLICANDO", "destinoAgencia": destino}
-        saldo_origem = round(origem["saldo"] - dados.valor, 2)
-        operacao["saldoOrigem"] = saldo_origem
-        detalhes = {"transferenciaId": tid, **dados.model_dump()}
-        debito = estado.relogio.evento_local()
-        if conta_destino is not None:
-            credito = estado.relogio.evento_local()
-            estado.registro.registrar_lote([("TRANSFERENCIA_DEBITO", debito, detalhes),
-                                          ("TRANSFERENCIA_CREDITO", credito, detalhes)])
-            origem["saldo"] = saldo_origem
-            conta_destino["saldo"] = round(conta_destino["saldo"] + dados.valor, 2)
-            estado.versoes_contas[dados.idOrigem] = debito
-            estado.versoes_contas[dados.idDestino] = credito
-            operacao.update(status="CONFIRMADA", saldoDestino=conta_destino["saldo"])
-            estado.transferencias[tid] = operacao
-            return _resposta(operacao)
-        evento = {"tipo": "CREDITAR", "versao": 1, **detalhes,
-                  "origemAgencia": estado.ID_AGENCIA, "destinoAgencia": destino,
-                  "vetorEnvio": estado.relogio.ao_enviar()}
-        estado.registro.registrar_lote([("TRANSFERENCIA_DEBITO", debito, detalhes),
-                                      ("TRANSFERENCIA_ENVIADA", evento["vetorEnvio"], detalhes)])
-        origem["saldo"] = saldo_origem
-        estado.versoes_contas[dados.idOrigem] = debito
-        estado.transferencias[tid] = operacao
-        if banco.estado_duravel():
-            # Incluído no mesmo commit que o débito e o acompanhamento.
-            operacao["status"] = "PENDENTE"
-            estado.outbox[tid] = {"routing_key": f"agencia.{destino}.creditar", "evento": evento}
-    if banco.estado_duravel():
-        # O publicador em segundo plano entrega mesmo após reinício.
-        with estado.lock:
-            estado.verificar_disponibilidade()
-            return _resposta(estado.transferencias[tid])
-    # Nenhum lock de thread atravessa o await de rede.
-    try:
-        await broker.publicar(f"agencia.{destino}.creditar", evento)
-    except Exception as erro:
-        status = "FALHA_PUBLICACAO" if isinstance(erro, (BrokerIndisponivel, PublicacaoRecusada)) else "PUBLICACAO_INCERTA"
-        with estado.transacao():
-            # Outro pedido pode ter falhado enquanto aguardávamos o broker e
-            # restaurado cópias do estado. A referência anterior não é segura.
-            operacao = estado.transferencias[tid]
-            if operacao["status"] in ("CONFIRMADA", "FALHOU"):
-                # O resultado do destino prova que o pedido foi processado,
-                # mesmo se a confirmação de publicação se perdeu.
-                return _resposta(operacao)
-            operacao.update(status=status, motivo="Debito aplicado; publicacao nao confirmada. Consulte o acompanhamento.")
-            estado.registro.registrar(status, estado.relogio.evento_local(), detalhes)
-            resposta = _resposta(operacao)
-        raise HTTPException(502, resposta) from None
-    with estado.transacao():
-        operacao = estado.transferencias[tid]
-        if operacao["status"] == "PUBLICANDO":
-            operacao["status"] = "PENDENTE"
-        return _resposta(operacao)
+    pedido = protocolo.Pedido(txId=tid, **dados.model_dump())
+    origem = config.agencia_responsavel(dados.idOrigem)
+    if origem == estado.ID_AGENCIA:
+        resultado = await iniciar_na_origem(pedido, request)
+    else:
+        resultado = await enviar(request, origem, "/2pc/origem", pedido)
+    if resultado.get("decisao") == "ABORT":
+        raise HTTPException(422, resultado)
+    if resultado.get("estado") == "PREPARANDO":
+        raise protocolo.indisponivel(tid)
+    return resultado
 
 
 def _resposta(operacao: dict) -> dict:
@@ -113,6 +87,8 @@ def receber_credito(corpo: dict) -> dict:
         raise ValueError("Mensagem entregue a agencia incorreta.")
     tid = str(evento.transferenciaId)
     with estado.transacao():
+        if tid in estado.participacoes:
+            raise ValueError("Crédito AMQP para transferência 2PC.")
         anterior = estado.creditos_processados.get(tid)
         if anterior:
             if anterior["pedido"] != evento.model_dump(mode="json", exclude={"vetorEnvio"}):
@@ -141,14 +117,28 @@ def receber_credito(corpo: dict) -> dict:
         return resultado.copy()
 
 
-def consultar(transferencia_id: str) -> dict:
+async def consultar(transferencia_id: str, request: Request) -> dict:
     tid = _id(transferencia_id)
     with estado.lock:
         estado.verificar_disponibilidade()
-        operacao = estado.transferencias.get(tid)
-        if not operacao:
-            raise HTTPException(404, "Acompanhamento nao encontrado nesta agencia. Pode ter sido perdido em um reinicio.")
-        return _resposta(operacao)
+        registro = estado.transferencias.get(tid)
+        if registro and "coordenador" not in registro:
+            return _resposta(registro)
+        if tid in estado.coordenacoes:
+            return protocolo.status(tid)
+        agencias = [registro["coordenador"]] if registro else [
+            a["id"] for a in config.AGENCIAS if a["id"] != estado.ID_AGENCIA]
+    indisponivel = False
+    for agencia in agencias:
+        try:
+            return await protocolo.chamar(request.app.state.cliente_2pc, agencia, f"/2pc/status/{tid}")
+        except httpx.HTTPStatusError as erro:
+            indisponivel |= erro.response.status_code != 404
+        except httpx.HTTPError:
+            indisponivel = True
+    if indisponivel or registro:
+        raise protocolo.indisponivel(tid)
+    raise HTTPException(404, "Transferência desconhecida.")
 
 
 def receber_confirmacao(corpo: dict):
@@ -158,6 +148,8 @@ def receber_confirmacao(corpo: dict):
     tid = str(evento.transferenciaId)
     with estado.transacao():
         operacao = estado.transferencias.get(tid)
+        if operacao and "coordenador" in operacao:
+            raise ValueError("Confirmação AMQP para transferência 2PC.")
         if operacao and any(operacao[c] != getattr(evento, c) for c in ("idOrigem", "idDestino", "valor", "destinoAgencia")):
             raise ValueError("Confirmacao nao corresponde a transferencia.")
         if operacao and operacao["status"] in ("CONFIRMADA", "FALHOU"):

@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import estado
 from .banco import fechar as fechar_banco
 from .banco import iniciar as iniciar_banco
+from .services import coordenador
 from .rotas import router
 from .services.participante import router as participante_router
 from .controllers import transferencias_controller
@@ -31,11 +32,13 @@ async def lifespan(app):
     transferencias_controller.broker_ativo = broker
     await broker.iniciar()
     app.state.bully = Bully(estado.ID_AGENCIA, estado.relogio, estado.registro)
+    app.state.cliente_2pc = coordenador.novo_cliente()
     await app.state.bully.iniciar()
     try:
         yield
     finally:
         await app.state.bully.fechar()
+        await app.state.cliente_2pc.aclose()
         await broker.fechar()
         fechar_banco()
 
@@ -58,6 +61,7 @@ app.add_middleware(
 app.include_router(router)
 app.include_router(bully_router)
 app.include_router(participante_router)
+app.include_router(coordenador.router)
 
 
 @app.get("/", tags=["meta"])

@@ -147,8 +147,9 @@ export default function App() {
           chave,
         );
       } catch (e) {
-        if (e.dados?.transferenciaId || [400, 404, 422, 503].includes(e.status))
+        if ([400, 404, 422].includes(e.status))
           transferenciasApi.limparPedidoPendente(agenciaPedido, chave);
+        if (e.dados?.transferenciaId) setTransferencia(e.dados);
         throw e;
       }
       transferenciasApi.limparPedidoPendente(agenciaPedido, chave);
