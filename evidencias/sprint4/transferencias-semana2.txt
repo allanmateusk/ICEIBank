@@ -1,0 +1,25 @@
+=== 1. Transferência entre agências (R$ 30) ===
+Get-Date 2026-11-28T16:14:43.9842033-03:00
+POST /transferencias na agência 1 | HTTP 200
+txId 771ef981-c01a-4baf-af62-bff695f8868e | coordenadora 2 | CONFIRMADA
+agencia-0-1  | [Vetor [43, 39, 84]] 2PC_VOTO_SIM {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 526956, 'voto': 'SIM'}
+agencia-0-1  | [Vetor [46, 39, 93]] 2PC_COMMIT_APLICADO {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 526956}
+agencia-2-1  | [Vetor [37, 39, 88]] 2PC_VOTO_SIM {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 526958, 'voto': 'SIM'}
+agencia-2-1  | [Vetor [44, 39, 92]] 2PC_DECISAO_COMMIT {'txId': '771ef981-c01a-4baf-af62-bff695f8868e'}
+agencia-2-1  | [Vetor [47, 39, 95]] 2PC_DECISAO_CONFIRMADA {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'agencia': 0}
+agencia-2-1  | [Vetor [47, 39, 98]] 2PC_COMMIT_APLICADO {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 526958}
+agencia-2-1  | [Vetor [47, 39, 101]] 2PC_DECISAO_CONFIRMADA {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'agencia': 2}
+agencia-2-1  | [Vetor [47, 39, 102]] 2PC_CONCLUIDA {'txId': '771ef981-c01a-4baf-af62-bff695f8868e', 'decisao': 'COMMIT'}
+Final: COMMIT | saldo origem = 70 | saldo destino = 70 | soma = 140 | reservas = 0
+=== 2. Transferência entre agências (R$ 1000) ===
+Get-Date 2026-11-28T16:14:44.3708033-03:00
+POST /transferencias na agência 1 | HTTP 422
+txId 3b603e73-ec34-4afb-af36-5f3ee872684b | coordenadora 2 | Saldo disponivel insuficiente.
+agencia-0-1  | [Vetor [49, 39, 105]] 2PC_VOTO_NAO {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'valor': 1000.0, 'tipo': 'DEBITO', 'idConta': 526956, 'voto': 'NAO', 'motivo': 'Saldo disponivel insuficiente.'}
+agencia-2-1  | [Vetor [47, 39, 109]] 2PC_VOTO_SIM {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'valor': 1000.0, 'tipo': 'CREDITO', 'idConta': 526958, 'voto': 'SIM'}
+agencia-2-1  | [Vetor [50, 39, 113]] 2PC_DECISAO_ABORT {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b'}
+agencia-2-1  | [Vetor [52, 39, 116]] 2PC_DECISAO_CONFIRMADA {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'agencia': 0}
+agencia-2-1  | [Vetor [52, 39, 119]] 2PC_ABORT_APLICADO {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'valor': 1000.0, 'tipo': 'CREDITO', 'idConta': 526958}
+agencia-2-1  | [Vetor [52, 39, 122]] 2PC_DECISAO_CONFIRMADA {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'agencia': 2}
+agencia-2-1  | [Vetor [52, 39, 123]] 2PC_CONCLUIDA {'txId': '3b603e73-ec34-4afb-af36-5f3ee872684b', 'decisao': 'ABORT'}
+Final: ABORT | saldo origem = 70 | saldo destino = 70 | soma = 140 | reservas = 0

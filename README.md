@@ -1,8 +1,8 @@
 # ICEIBank
 
-## Sprint 4 — primeira semana
+## Sprint 4 — transferência por 2PC
 
-A configuração dos volumes, a migração da Sprint 3 e os testes do participante estão no [guia da semana 1](docs/sprint4.md).
+A configuração dos volumes, a migração da Sprint 3 e os testes do participante estão no [guia de execução e dos cenários de falha](docs/sprint4.md).
 
 ## Sprint 3 em desenvolvimento
 

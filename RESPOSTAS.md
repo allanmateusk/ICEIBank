@@ -519,3 +519,46 @@ antes da apresentação e entrega.
 4. Reservar na fase 1 conserva o saldo contábil e reduz o valor disponível. Duas requisições concorrentes de 80 contra saldo 100 produziram um SIM e um NAO. Com a reserva ativa, um saque de 21 foi recusado com 422. Após ABORT, o saldo continuou 100 e o disponível voltou a 100.
 
 **Uso de IA.** O Codex apoiou o planejamento, a implementação, a execução dos testes e a redação deste registro da semana 1.
+
+## Sprint 4 · Semana 2
+
+A transferência pública passa pela agência de origem, que vincula a chave à coordenadora eleita pelo Bully antes do encaminhamento. Uma repetição conserva esse vínculo mesmo depois de uma nova eleição. A chamada interna registra a votação, persiste a decisão no volume da coordenadora e aguarda confirmação de cada agência. O acompanhamento por JWT usa `GET /transferencias/{txId}`. O RabbitMQ continua consumindo mensagens de operações legadas.
+
+Antes de injetar falhas, a API encaminhou o pedido recebido pela agência 1 à líder. Em um ensaio complementar com o destino na própria líder 2, o envio de 30 retornou 200 COMMIT e a tentativa de 1.000 com fundos insuficientes retornou 422 ABORT. Ambas as consultas finais mostraram saldos 70 e 70 e reservas zeradas. [Logs das duas fases](evidencias/sprint4/transferencias-semana2.txt) · [COMMIT](evidencias/sprint4/2pc-commit.png) · [ABORT](evidencias/sprint4/2pc-abort.png)
+
+### Ensaio das cinco falhas
+
+Executado em 28/11/2026 com três processos em containers, volumes exclusivos e a líder 2. As únicas contas do ambiente eram 0 e 1. Cada pedido tentou transferir R$ 30 da primeira para a segunda. O script mediu as contas antes do pedido e após a confirmação final. Durante a distribuição de um COMMIT, leituras HTTP independentes podem ver momentos diferentes.
+
+| Cenário e ação | Previsão | Observação e verificação final |
+| --- | --- | --- |
+| 1. Parar a agência 1 antes do pedido e religá-la depois | Ausência de voto do destino leva a ABORT | HTTP 422. Log `2PC_VOTO_INDISPONIVEL`. A origem liberou a reserva. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 2. Derrubar a agência 1 com `participante-apos-votar` | O SIM está em disco, mas a líder não o recebe e aborta | HTTP 422. A agência 1 registrou `2PC_RESOLVIDA_POR_CONSULTA` com ABORT depois de reiniciar. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 3. Derrubar a líder com `coordenador-antes-de-decidir` | A recuperação de PREPARANDO deve presumir ABORT | HTTP 503. Log da líder `2PC_ABORTO_PRESUMIDO`. A consulta final retornou ABORT. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 4. Derrubar a líder com `coordenador-apos-decidir` | O COMMIT gravado deve sobreviver à queda | HTTP 503. Após a reentrega, `2PC_CONCLUIDA` registrou COMMIT. Reenviar a mesma chave pela agência 1 retornou HTTP 200 com o mesmo resultado. Contas 70 e 70, soma 140, reservas 0 e 0. |
+| 5. Repetir a queda antes da decisão, desativando o reinício automático da líder | Reservas e participantes permanecem bloqueados até a volta da coordenadora original | HTTP 503. Dois participantes PREPARADO e líder sem resposta. Log `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR`. Com saldo 70, reservado 30 e disponível 40, o saque de 41 retornou 422. Após religar a líder, ABORT. Contas 70 e 70, soma 140, reservas 0 e 0. |
+
+Uma conexão recusada ou interrompida conta como voto ausente tão logo o erro chega. Isso explica o ABORT mesmo quando o prazo máximo de dois segundos não se esgota. A transcrição preserva os IDs completos, vetores dos logs, horários de Get-Date, saídas do observador e saldos. [Transcrição dos cinco cenários](evidencias/sprint4/cenarios-semana2.txt)
+
+Os PNGs mostram a leitura da transcrição real em PowerShell. Cada trecho inclui a data do ensaio e o identificador usado para associar o pedido, os votos e a decisão. [Queda do participante](evidencias/sprint4/falha-participante.png) · [Queda da coordenadora](evidencias/sprint4/falha-coordenador.png) · [Bloqueio e saque](evidencias/sprint4/bloqueio.png) · [Saída de transacoes.js](evidencias/sprint4/transacoes-js.png)
+
+### Coordenação (7.4)
+
+1. A líder grava a decisão antes do primeiro envio. No cenário 4 isso permitiu entregar o mesmo COMMIT após o reinício. Comunicar primeiro permitiria que uma agência creditasse enquanto a líder voltava sem memória da decisão.
+2. Na inicialização, PREPARANDO significa que nenhuma decisão podia ter sido comunicada por esta implementação. ABORT libera os participantes que votaram SIM. Presumir COMMIT poderia debitar apesar de um voto NAO do destino.
+3. Uma agência pode exercer os dois papéis. O snapshot mantém coordenações e participações separadas. A líder envia preparo e decisão ao mesmo contrato HTTP inclusive quando uma das contas é sua. Se as duas contas estiverem na mesma agência, a participação distingue DEBITO de CREDITO e aplica ambos na mesma transação local.
+4. A Sprint 3 já preservava a intenção de publicar no RabbitMQ e podia estornar. O 2PC exige o voto do destino antes de confirmar o débito. O custo observado foi o bloqueio da reserva no cenário 5, além das chamadas de votação e decisão.
+
+### Recuperação (8.7)
+
+1. SIM é uma promessa de obedecer à decisão final. No cenário 2 a agência 1 gravou SIM e, depois de reiniciar, consultou a líder e aplicou ABORT. Nenhum crédito foi aplicado.
+2. O cenário 5 mostrou perda de disponibilidade. A recusa do saque preservou a segurança da operação enquanto ainda havia dois resultados possíveis.
+3. HTTP 503 indica resultado incerto. O aplicativo deve guardar a chave e consultar o acompanhamento ou repetir exatamente o mesmo pedido. No cenário 4, tratar 503 como falha definitiva e gerar nova chave teria autorizado outra transferência.
+4. A nova líder pode iniciar operações novas. Os participantes das antigas consultam a agência identificada no preparo. Sua decisão e seus votos sobrevivem em volumes diferentes. A perda definitiva da coordenadora exigiria replicação durável da decisão e um protocolo de sucessão que impeça decisões conflitantes.
+
+### Observabilidade (9.3)
+
+1. Os registros ocupam cada vez mais espaço. Um sistema real poderia arquivar após confirmação durável de todos e conservar o resultado e a chave de idempotência durante todo o prazo de reentrega. Apagar um COMMIT enquanto houver participantes em dúvida pode fazer um status desconhecido parecer ABORT. Aqui, status desconhecido mantém o participante em dúvida.
+2. Um vetor transportado no preparo ou na decisão liga envio e recebimento mesmo com relógios de parede divergentes. Os votos das duas agências podem ser concorrentes entre si, mas a decisão COMMIT precisa ocorrer depois de ambos. No cenário 5, os logs das duas agências registraram a espera independente pela mesma coordenadora.
+
+O Codex apoiou a implementação, os ensaios de falha e a elaboração deste registro. Os resultados numéricos acima vêm da execução em Docker.
