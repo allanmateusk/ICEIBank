@@ -2,10 +2,11 @@
 import asyncio
 import logging
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import Field
 
 from . import participante
 from .falhas import falhar
@@ -17,7 +18,7 @@ router = APIRouter(prefix="/2pc", dependencies=[Depends(requer_segredo_interno)]
 
 
 class Pedido(TransferenciaIn):
-    txId: UUID
+    txId: UUID = Field(default_factory=uuid4)
 
 
 def evento(nome, tid, **dados):
@@ -113,15 +114,30 @@ async def coordenar(pedido: Pedido, request: Request):
             if existente["pedido"] != dados:
                 raise HTTPException(409, "Chave reutilizada com outra transferência.")
             return resumo(existente)
-        if request.app.state.bully.lider != estado.ID_AGENCIA:
-            raise HTTPException(409, "Agência não é a líder.")
         operacoes = [(config.agencia_responsavel(conta), {"tipo": tipo, "idConta": conta, "valor": pedido.valor})
                      for tipo, conta in (("DEBITO", pedido.idOrigem), ("CREDITO", pedido.idDestino))]
         estado.coordenacoes[tid] = {"txId": tid, "pedido": dados, "estado": "PREPARANDO",
             "decisao": None, "pendentes": sorted({a for a, _ in operacoes}), "motivos": []}
-        evento("2PC_INICIO", tid)
+        if request.app.state.bully.lider != estado.ID_AGENCIA:
+            # Fecha este identificador antes de recusar: um POST atrasado ou
+            # repetido não poderá iniciar a operação após nova eleição.
+            gravar_decisao(tid, "ABORT", ["Liderança mudou antes da votação."])
+            estado.coordenacoes[tid].update(estado="CONCLUIDA", pendentes=[])
+            recusada = resumo(estado.coordenacoes[tid])
+        else:
+            recusada = None
+            evento("2PC_INICIO", tid)
+    if recusada:
+        raise HTTPException(409, recusada)
     cliente = request.app.state.cliente_2pc
-    votos = await asyncio.gather(*(votar(cliente, tid, a, op) for a, op in operacoes))
+    try:
+        votos = await asyncio.gather(*(votar(cliente, tid, a, op) for a, op in operacoes))
+    except (asyncio.CancelledError, Exception):
+        # A requisição pode ser cancelada com votos em trânsito. A manutenção
+        # entrega o ABORT, inclusive a quem ainda não recebeu o preparo.
+        with estado.transacao():
+            gravar_decisao(tid, "ABORT", ["Votação interrompida."])
+        raise
     motivos = [motivo for motivo in votos if motivo]
     falhar("coordenador-antes-de-decidir", tid)
     with estado.transacao():

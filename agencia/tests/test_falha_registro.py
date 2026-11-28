@@ -97,33 +97,19 @@ class FalhaRegistroTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e['tipo'] for e in registro.ler()], ['ANTES'])
         self.assertEqual(registro.registrar('DEPOIS', [4, 0, 0], {})['sequencia'], 2)
 
-    async def test_transferencia_nao_debita_nem_publica_apos_falha(self):
-        class Broker:
-            disponivel = True
-            mensagens = []
-            async def publicar(self, rota, evento):
-                self.mensagens.append(evento)
-        broker = Broker()
-        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(mensageria=broker)))
-        for destino in (303, 301):
-            chave = str(uuid4())
-            pedido = TransferenciaIn(idOrigem=300, idDestino=destino, valor=10)
-            versao_antes = estado.versoes_contas[300].copy()
-            with patch.object(estado.registro, 'registrar_lote', side_effect=OSError('disco')):
-                with self.assertRaises(OSError):
-                    await transferencias.transferir(pedido, request, chave)
-            self.assertEqual(estado.contas[300]['saldo'], 100)
-            self.assertEqual(estado.contas[303]['saldo'], 10)
-            self.assertEqual(estado.versoes_contas[300], versao_antes)
-            self.assertNotIn(chave, estado.transferencias)
-            self.assertEqual(broker.mensagens, [])
-            resultado = await transferencias.transferir(pedido, request, chave)
-            self.assertIn(resultado['status'], ('CONFIRMADA', 'PENDENTE'))
+    async def test_transferencia_nao_debita_apos_falha_de_registro(self):
+        from tests.rede_2pc import configurar
+        request = configurar(self, os.environ["PASTA_DADOS"])
+        chave = str(uuid4())
+        pedido = TransferenciaIn(idOrigem=300, idDestino=303, valor=10)
+        with patch.object(estado.registro, "registrar_lote", side_effect=OSError("disco")):
+            with self.assertRaises(OSError):
+                await transferencias.transferir(pedido, request, chave)
+        self.assertNotIn(chave, estado.coordenacoes)
+        self.assertEqual(estado.contas[300]["saldo"], 100)
+        for _ in range(2):
             await transferencias.transferir(pedido, request, chave)
-            self.assertEqual(estado.contas[300]['saldo'], 90)
-            estado.contas[300]['saldo'] = 100
-            estado.contas[303]['saldo'] = 10
-            broker.mensagens.clear()
+        self.assertEqual(estado.contas[300]["saldo"], 90)
 
     def test_credito_remoto_retentavel_apos_falha(self):
         estado.ID_AGENCIA = 1

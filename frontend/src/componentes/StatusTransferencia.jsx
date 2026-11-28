@@ -28,7 +28,11 @@ export default function StatusTransferencia({
       <p>
         {moeda(t.valor)} · conta {t.idOrigem} → conta {t.idDestino}
       </p>
-      <ol className="etapas">
+      {t.txId ? (
+        <p>{t.decisao === "ABORT" ? "Transferência abortada. Os saldos foram preservados."
+          : confirmado ? "Débito e crédito confirmados pelas agências."
+          : "Aguardando confirmação das agências."}</p>
+      ) : <ol className="etapas">
         <li className="concluida">
           <strong>Débito aplicado</strong>
           <span>Valor debitado da conta de origem.</span>
@@ -67,8 +71,8 @@ export default function StatusTransferencia({
               : t.motivo || "O destino ainda não confirmou o processamento."}
           </span>
         </li>
-      </ol>
-      {falhou && (
+      </ol>}
+      {falhou && !t.txId && (
         <p className="alerta">
           {t.estornada
             ? "O valor foi estornado para a conta de origem."

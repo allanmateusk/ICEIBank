@@ -65,5 +65,11 @@ class Sprint3IntegracaoTest(unittest.TestCase):
 
         base.parar(2)
         self.esperar_lider([0, 1], 1)
+        resposta = self.base.chamada(0, "POST", "/transferencias",
+                                     json={"idOrigem": 300, "idDestino": 301, "valor": 2})
+        self.assertEqual(resposta.status_code, 200, resposta.text)
+        self.assertEqual(resposta.json()["coordenador"], 1)
+        self.assertEqual(resposta.json()["decisao"], "COMMIT")
+        self.base.esperar_saldo(301, 17)
         base.iniciar(2)
         self.esperar_lider([0, 1, 2], 2)

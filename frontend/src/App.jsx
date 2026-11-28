@@ -69,7 +69,7 @@ export default function App() {
       if (atual !== contexto.current) return;
       if (e.dados?.transferenciaId) {
         setTransferencia(e.dados);
-        setConta((c) => (c?.id === e.dados.idOrigem ? null : c));
+        if (!e.dados.txId) setConta((c) => (c?.id === e.dados.idOrigem ? null : c));
       }
       tratarErro(e);
       if (e.dados?.transferenciaId)
@@ -149,7 +149,7 @@ export default function App() {
       } catch (e) {
         if ([400, 404, 422].includes(e.status))
           transferenciasApi.limparPedidoPendente(agenciaPedido, chave);
-        if (e.dados?.transferenciaId) setTransferencia(e.dados);
+        if (e.dados?.transferenciaId) e.dados = { idOrigem: origem, idDestino: destino, valor, ...e.dados };
         throw e;
       }
       transferenciasApi.limparPedidoPendente(agenciaPedido, chave);

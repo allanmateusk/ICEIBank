@@ -1,4 +1,4 @@
-"""Transferências locais e remotas; a publicação não confirma o crédito."""
+"""Transferências 2PC e consumo das mensagens AMQP da Sprint 3."""
 from uuid import UUID, uuid4
 from fastapi import Header, HTTPException, Request
 from .. import banco, config, estado
@@ -20,8 +20,11 @@ async def enviar(request, agencia, rota, pedido):
         return await protocolo.chamar(request.app.state.cliente_2pc, agencia, rota,
                                      pedido.model_dump(mode="json"), timeout=15)
     except httpx.HTTPStatusError as erro:
+        detalhe = erro.response.json().get("detail") if erro.response.status_code in (409, 422, 503) else None
+        if erro.response.status_code == 409 and isinstance(detalhe, dict) and detalhe.get("decisao") == "ABORT":
+            return detalhe
         if erro.response.status_code in (409, 422, 503):
-            raise HTTPException(erro.response.status_code, erro.response.json().get("detail")) from None
+            raise HTTPException(erro.response.status_code, detalhe) from None
         raise protocolo.indisponivel(str(pedido.txId)) from None
     except httpx.HTTPError:
         raise protocolo.indisponivel(str(pedido.txId)) from None

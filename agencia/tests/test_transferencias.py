@@ -2,18 +2,17 @@ import asyncio
 import os
 import tempfile
 import unittest
-from types import SimpleNamespace
 from uuid import uuid4
+from unittest.mock import patch
 from fastapi import HTTPException
 from src import estado
-from src.esquemas import TransferenciaIn, ValorIn
+from src.esquemas import TransferenciaIn
 from src.controllers.transferencias_controller import transferir, receber_credito
-from src.controllers.contas_controller import sacar
 from src.controllers import transferencias_controller as controller
 from src.controllers.historico_controller import historico
 from src.services.registro_eventos import RegistroEventos
 from src.services.relogio_vetorial import RelogioVetorial
-from src.services.mensageria import PublicacaoRecusada
+from tests.rede_2pc import configurar
 
 
 class BrokerFake:
@@ -31,6 +30,7 @@ class BrokerFake:
 class TransferenciasTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
+        self.requisicao = configurar(self, self.tmp.name)
         self.original = (estado.ID_AGENCIA, estado.registro, estado.relogio)
         self.env = os.environ.get("PASTA_DADOS")
         os.environ["PASTA_DADOS"] = self.tmp.name
@@ -53,8 +53,8 @@ class TransferenciasTest(unittest.IsolatedAsyncioTestCase):
             os.environ["PASTA_DADOS"] = self.env
         self.tmp.cleanup()
 
-    def request(self, broker=None):
-        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(mensageria=broker or BrokerFake())))
+    def request(self):
+        return self.requisicao
 
     async def test_local_e_repeticao(self):
         dados = TransferenciaIn(idOrigem=300, idDestino=303, valor=25)
@@ -83,61 +83,37 @@ class TransferenciasTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e["tipo"] for e in historico(300)["eventos"]], ["TRANSFERENCIA_DEBITO"])
         self.assertEqual([e["tipo"] for e in historico(303)["eventos"]], ["TRANSFERENCIA_CREDITO"])
 
-    async def test_remota_pendente_e_idempotente(self):
-        broker = BrokerFake()
+    async def test_abort_nao_publica_credito_e_retry_preserva_saldo(self):
         chave = str(uuid4())
         dados = TransferenciaIn(idOrigem=300, idDestino=301, valor=25)
-        r = await transferir(dados, self.request(broker), chave)
-        self.assertEqual(r["status"], "PENDENTE")
-        await transferir(dados, self.request(broker), chave)
-        self.assertEqual(len(broker.mensagens), 1)
-        self.assertEqual(estado.contas[300]["saldo"], 75)
+        for _ in range(2):
+            with self.assertRaises(HTTPException) as falha:
+                await transferir(dados, self.request(), chave)
+            self.assertEqual(falha.exception.status_code, 422)
+        self.assertEqual(estado.contas[300]["saldo"], 100)
+        self.assertEqual(estado.contas[300]["reservado"], 0)
+        self.assertNotIn(chave, estado.outbox)
 
-    async def test_erro_de_outra_operacao_nao_perde_status_da_publicacao(self):
-        class BrokerControlado(BrokerFake):
-            def __init__(self, erro):
-                super().__init__(erro)
-                self.inicio = asyncio.Event()
-                self.continuar = asyncio.Event()
-
-            async def publicar(self, rota, evento):
-                self.inicio.set()
-                await self.continuar.wait()
-                await super().publicar(rota, evento)
-
-        for erro, esperado in ((None, "PENDENTE"), (TimeoutError(), "PUBLICACAO_INCERTA")):
-            with self.subTest(status=esperado):
-                broker = BrokerControlado(erro)
-                chave = str(uuid4())
-                dados = TransferenciaIn(idOrigem=300, idDestino=301, valor=10)
-                tarefa = asyncio.create_task(transferir(dados, self.request(broker), chave))
-                await broker.inicio.wait()
-                # A rejeição restaura o snapshot enquanto o envio está em andamento.
-                with self.assertRaises(HTTPException):
-                    sacar(300, ValorIn(valor=999))
-                broker.continuar.set()
-                if erro:
-                    with self.assertRaises(HTTPException) as falha:
-                        await tarefa
-                    self.assertEqual(falha.exception.detail["status"], esperado)
-                else:
-                    self.assertEqual((await tarefa)["status"], esperado)
-                self.assertEqual(controller.consultar(chave)["status"], esperado)
-        self.assertEqual(estado.contas[300]["saldo"], 80)
-
-    async def test_broker_fora_sem_debito(self):
-        b = BrokerFake()
-        b.disponivel = False
-        with self.assertRaises(HTTPException) as erro:
-            await transferir(TransferenciaIn(idOrigem=300, idDestino=301, valor=25), self.request(b), None)
-        self.assertEqual(erro.exception.status_code, 503)
+    async def test_cancelamento_da_votacao_termina_em_abort(self):
+        dados = TransferenciaIn(idOrigem=300, idDestino=303, valor=20)
+        chave = str(uuid4())
+        with patch("src.services.coordenador.votar", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await transferir(dados, self.request(), chave)
+        self.assertEqual(estado.coordenacoes[chave]["decisao"], "ABORT")
         self.assertEqual(estado.contas[300]["saldo"], 100)
 
-    async def test_rejeicao_diferente_de_timeout(self):
-        for erro, esperado in [(PublicacaoRecusada(), "FALHA_PUBLICACAO"), (TimeoutError(), "PUBLICACAO_INCERTA")]:
-            with self.assertRaises(HTTPException) as falha:
-                await transferir(TransferenciaIn(idOrigem=300, idDestino=301, valor=10), self.request(BrokerFake(erro)), None)
-            self.assertEqual(falha.exception.detail["status"], esperado)
+    async def test_troca_de_lider_antes_do_primeiro_voto(self):
+        dados = TransferenciaIn(idOrigem=300, idDestino=303, valor=20)
+        chave = str(uuid4())
+        estado.transferencias[chave] = {"pedido": dados.model_dump(), "coordenador": 0}
+        for lider in (1, 0):
+            self.request().app.state.bully.lider = lider
+            with self.assertRaises(HTTPException) as e:
+                await transferir(dados, self.request(), chave)
+            self.assertEqual(e.exception.status_code, 422)
+        self.assertNotIn(chave, estado.participacoes)
+        self.assertEqual(estado.contas[300]["saldo"], 100)
 
     async def test_credito_reentregue_uma_vez(self):
         estado.ID_AGENCIA = 1
@@ -184,22 +160,3 @@ class TransferenciasTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(broker.mensagens[-1][1]["resultado"], "CREDITO_APLICADO")
         finally:
             controller.broker_ativo = anterior
-
-    async def test_confirmacao_antes_da_resposta_http(self):
-        class BrokerRapido(BrokerFake):
-            async def publicar(self, rota, evento):
-                controller.receber_confirmacao({**evento, "tipo": "CONFIRMAR",
-                                                "resultado": "CREDITO_APLICADO", "vetorEnvio": [2, 2, 0]})
-        resposta = await transferir(TransferenciaIn(idOrigem=300, idDestino=301, valor=10), self.request(BrokerRapido()), None)
-        self.assertEqual(resposta["status"], "CONFIRMADA")
-
-    async def test_resultado_destino_prevalece_sobre_timeout_do_publish(self):
-        class BrokerComAckPerdido(BrokerFake):
-            async def publicar(self, rota, evento):
-                resultado = {**evento, "tipo": "CONFIRMAR", "resultado": "CREDITO_APLICADO", "vetorEnvio": [2, 2, 0]}
-                controller.receber_confirmacao(resultado)
-                controller.receber_confirmacao({**resultado, "vetorEnvio": [9, 2, 0]})
-                raise TimeoutError()
-        resposta = await transferir(TransferenciaIn(idOrigem=300, idDestino=301, valor=10), self.request(BrokerComAckPerdido()), None)
-        self.assertEqual(resposta["status"], "CONFIRMADA")
-        self.assertEqual(estado.relogio.vetor[0], 10)
