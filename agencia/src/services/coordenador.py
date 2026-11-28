@@ -184,3 +184,13 @@ async def manutencao(cliente):
         except Exception:
             logging.exception("Falha na recuperação periódica do 2PC")
         await asyncio.sleep(2)
+
+
+@router.get("/transacoes")
+def transacoes():
+    with estado.lock:
+        estado.verificar_disponibilidade()
+        return {"coordenacoes": [resumo(tx) for tx in estado.coordenacoes.values()],
+                "participacoes": [{"txId": tid, "coordenador": tx["coordenador"], **p}
+                                  for tid, tx in estado.participacoes.items()
+                                  for p in tx["operacoes"].values()]}
