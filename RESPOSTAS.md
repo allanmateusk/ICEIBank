@@ -501,3 +501,21 @@ pode produzir uma contagem diferente.
 **Uso de IA:** houve apoio de assistente de IA na análise, implementação e
 revisão. Os testes e limitações observados devem ser conferidos e compreendidos
 antes da apresentação e entrega.
+
+## Sprint 4 · Semana 1
+
+### Persistência e rotas internas (5.10)
+
+1. Uma queda durante a sobrescrita direta pode deixar metade de um JSON. A agência grava o snapshot em um temporário no mesmo volume, sincroniza o conteúdo, substitui o arquivo e, em Linux, sincroniza o diretório. No teste de falha de `os.replace`, os bytes do snapshot anterior permaneceram intactos e a reserva falhou antes do SIM.
+2. O volume exclusivo conserva saldo e promessa quando o container é recriado. No teste real, a agência 0 voltou com outra sessão, saldo 100, reservado 80 e disponível 20. Perder o volume pode apagar justamente o voto que a coordenadora usou para decidir COMMIT.
+3. Nesta implementação, o snapshot já guarda o vetor e a agência também lê os eventos locais durante a recuperação. Na recriação, a versão da conta se manteve. Se um nó esquecesse sua contagem depois de enviar, por exemplo, o evento [5,0,0], poderia registrar um novo evento [1,0,0] apesar de este acontecer depois. Persistir o contador e recuperar o maior valor local evita esse retrocesso.
+4. Sem o cabeçalho ou com valor incorreto, o preparo retornou 401. Com o segredo correto, retornou 200 e SIM. O segredo compartilhado permite que qualquer portador represente qualquer agência. Uma rede privada limita a exposição, e TLS mútuo permite verificar separadamente a identidade de cada par. Login e operações do usuário continuam usando JWT.
+
+### Reserva e participante (6.6)
+
+1. O voto SIM representa uma promessa durável. Se ele saísse antes da gravação, uma queda poderia fazer o nó perder uma reserva que a coordenadora já considera garantida.
+2. Preparos repetidos consultam o voto da mesma operação. Decisões repetidas reconhecem o estado final. No teste com duas contas da mesma agência, repetir o COMMIT manteve os saldos em 20 e 180 após uma transferência de 80. Isso permite repetir uma chamada cuja resposta se perdeu.
+3. Um participante preparado conhece somente o próprio voto. A coordenadora pode já ter decidido COMMIT e comunicado ao destino. O participante deve guardar a reserva até conhecer a decisão. A consulta automática à coordenadora é uma etapa da semana 2.
+4. Reservar na fase 1 conserva o saldo contábil e reduz o valor disponível. Duas requisições concorrentes de 80 contra saldo 100 produziram um SIM e um NAO. Com a reserva ativa, um saque de 21 foi recusado com 422. Após ABORT, o saldo continuou 100 e o disponível voltou a 100.
+
+**Uso de IA.** O Codex apoiou o planejamento, a implementação, a execução dos testes e a redação deste registro da semana 1.

@@ -1,5 +1,9 @@
 # ICEIBank
 
+## Sprint 4 — primeira semana
+
+A configuração dos volumes, a migração da Sprint 3 e os testes do participante estão no [guia da semana 1](docs/sprint4.md).
+
 ## Sprint 3 em desenvolvimento
 
 A implementação de eleição Bully, sincronização offline e aplicativo móvel está

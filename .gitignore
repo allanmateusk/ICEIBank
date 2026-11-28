@@ -37,3 +37,5 @@ desktop.ini
 .tools/
 evidencias/sprint2/saidas/
 frontend/.browser-test/
+
+serverless/build/
