@@ -1,7 +1,7 @@
-"""Estado de uma agência, persistido em Postgres quando configurado.
+"""Estado de uma agência, persistido em arquivo ou no PostgreSQL legado.
 
 Um único processo por agência é necessário: o lock é local ao processo.
-Sem DATABASE_URL, os dados são voláteis e outbox não está disponível.
+Sem armazenamento durável configurado, os dados são voláteis.
 """
 import os
 import logging
@@ -85,7 +85,7 @@ def carregar():
         # Eventos Bully também avançam o vetor entre operações bancárias.
         # Recupera o maior valor observado nos logs da própria agência.
         eventos = registro.ler()
-        if banco.ativo():
+        if banco.estado_duravel():
             if dados is not None and "historico_bancario" not in dados:
                 # Compatibilidade com estado anterior: seus logs existentes
                 # não tinham uma marca de commit; preservá-los como legado não
@@ -120,7 +120,7 @@ def transacao():
             return
         anterior = _snapshot()
         _profundidade.ativa = True
-        persistente = banco.ativo()
+        persistente = banco.estado_duravel()
         lote = registro.iniciar_lote() if persistente else None
         try:
             try:

@@ -68,11 +68,11 @@ async def transferir(dados: TransferenciaIn, request: Request,
         origem["saldo"] = saldo_origem
         estado.versoes_contas[dados.idOrigem] = debito
         estado.transferencias[tid] = operacao
-        if banco.ativo():
+        if banco.estado_duravel():
             # Incluído no mesmo commit que o débito e o acompanhamento.
             operacao["status"] = "PENDENTE"
             estado.outbox[tid] = {"routing_key": f"agencia.{destino}.creditar", "evento": evento}
-    if banco.ativo():
+    if banco.estado_duravel():
         # O publicador em segundo plano entrega mesmo após reinício.
         with estado.lock:
             estado.verificar_disponibilidade()

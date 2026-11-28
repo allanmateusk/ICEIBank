@@ -36,10 +36,12 @@ services:
     build:
       context: ./agencia
     volumes:
-      - ./agencia/data/compose:/app/data
+      - agencia-0-data:/app/data
     environment: &agencia-env
       RABBITMQ_URL: amqp://iceibank:iceibank-dev@rabbitmq:5672/
       DATABASE_URL: postgresql://iceibank:iceibank-dev@postgres:5432/iceibank
+      ESTADO_DIR: /app/data
+      PASTA_DADOS: /app/data
       AGENCIA_ID: "0"
       PORT: "4000"
       AGENCIA_0_URL: http://agencia-0:4000
@@ -68,6 +70,8 @@ services:
 
   agencia-1:
     <<: *agencia
+    volumes:
+      - agencia-1-data:/app/data
     environment:
       <<: *agencia-env
       AGENCIA_ID: "1"
@@ -77,6 +81,8 @@ services:
 
   agencia-2:
     <<: *agencia
+    volumes:
+      - agencia-2-data:/app/data
     environment:
       <<: *agencia-env
       AGENCIA_ID: "2"
@@ -110,3 +116,6 @@ services:
 volumes:
   rabbitmq-data:
   postgres-data:
+  agencia-0-data:
+  agencia-1-data:
+  agencia-2-data:
