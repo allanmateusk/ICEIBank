@@ -40,6 +40,7 @@ services:
     environment: &agencia-env
       RABBITMQ_URL: amqp://iceibank:iceibank-dev@rabbitmq:5672/
       DATABASE_URL: postgresql://iceibank:iceibank-dev@postgres:5432/iceibank
+      TOKEN_INTERNO: ${TOKEN_INTERNO:?Configure TOKEN_INTERNO no .env}
       ESTADO_DIR: /app/data
       PASTA_DADOS: /app/data
       AGENCIA_ID: "0"

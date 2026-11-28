@@ -32,6 +32,7 @@ class IntegracaoTest(unittest.TestCase):
         cls.schema = "teste_" + uuid4().hex
         cls.banco = None
         cls.processos = {}
+        cls.token_interno = str(uuid4())
         cls.arquivos = []
         cls.cliente = httpx.Client(timeout=10)
         try:
@@ -70,7 +71,7 @@ class IntegracaoTest(unittest.TestCase):
     @classmethod
     def iniciar(cls, agencia):
         env = {**os.environ, "AGENCIA_ID": str(agencia), "OFFSET": "10500",
-               "PASTA_DADOS": str(cls.pasta), "PYTHONUNBUFFERED": "1",
+               "TOKEN_INTERNO": cls.token_interno, "PASTA_DADOS": str(cls.pasta), "PYTHONUNBUFFERED": "1",
                "RABBITMQ_URL": f"amqp://iceibank:iceibank-dev@127.0.0.1:5678/{cls.vhost}"}
         env["DATABASE_URL"] = cls.database_url
         arquivo = open(cls.pasta / f"processo-{agencia}-{uuid4().hex[:6]}.log", "w", encoding="utf-8")

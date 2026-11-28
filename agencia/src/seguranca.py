@@ -103,3 +103,11 @@ def requer_token_interno(authorization: str | None = Header(default=None)) -> di
             403, "Endpoint interno: requer token de servico (escopo 'interno')."
         )
     return payload
+
+
+def requer_segredo_interno(x_token_interno: str | None = Header(default=None)) -> None:
+    esperado = os.environ.get("TOKEN_INTERNO")
+    if not esperado or not x_token_interno or not hmac.compare_digest(
+        esperado.encode(), x_token_interno.encode()
+    ):
+        raise HTTPException(401, "Token interno invalido.")
