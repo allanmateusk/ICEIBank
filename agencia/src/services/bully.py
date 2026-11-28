@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import config
-from ...seguranca import requer_segredo_interno
+from ..seguranca import requer_segredo_interno
 from .relogio_vetorial import validar_vetor
 
 log = logging.getLogger(__name__)

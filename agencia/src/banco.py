@@ -1,7 +1,4 @@
-"""Postgres local: usuários e estado bancário por agência.
-
-Sem DATABASE_URL, usuários e estado bancário são voláteis.
-"""
+"""Snapshots bancários por agência e cadastro de usuários no PostgreSQL."""
 import json
 from pathlib import Path
 import os
@@ -59,10 +56,10 @@ def caminho_estado(agencia: int) -> Path:
 
 def salvar_arquivo(destino: Path, dados: dict) -> None:
     destino.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=destino.parent, delete=False, mode="w", encoding="utf-8") as arquivo:
-        temporario = Path(arquivo.name)
+    arquivo = NamedTemporaryFile(dir=destino.parent, delete=False, mode="w", encoding="utf-8")
+    temporario = Path(arquivo.name)
     try:
-        with temporario.open("w", encoding="utf-8") as arquivo:
+        with arquivo:
             json.dump(dados, arquivo, ensure_ascii=False, allow_nan=False)
             arquivo.flush()
             os.fsync(arquivo.fileno())

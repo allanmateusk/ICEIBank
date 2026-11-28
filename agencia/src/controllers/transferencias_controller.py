@@ -36,8 +36,7 @@ async def transferir(dados: TransferenciaIn, request: Request,
             raise HTTPException(404, "Conta de origem nao encontrada nesta agencia.")
         if sync is not None:
             versao_conta.validar(origem, sync.vetorBase, sync.sessaoServidor)
-        if origem["saldo"] < dados.valor:
-            raise HTTPException(400, "Saldo insuficiente.")
+        versao_conta.exigir_disponivel(origem, dados.valor)
         conta_destino = estado.contas.get(dados.idDestino) if destino == estado.ID_AGENCIA else None
         if destino == estado.ID_AGENCIA and conta_destino is None:
             raise HTTPException(404, "Conta de destino nao encontrada.")

@@ -16,6 +16,7 @@ from . import estado
 from .banco import fechar as fechar_banco
 from .banco import iniciar as iniciar_banco
 from .rotas import router
+from .services.participante import router as participante_router
 from .controllers import transferencias_controller
 from .services.mensageria import Mensageria
 from .services.bully import Bully, router as bully_router
@@ -56,6 +57,7 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(bully_router)
+app.include_router(participante_router)
 
 
 @app.get("/", tags=["meta"])

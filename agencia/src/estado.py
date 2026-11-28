@@ -27,9 +27,9 @@ contas: dict[int, dict] = {}
 # Controllers no threadpool e consumidor AMQP compartilham a mesma memória.
 lock = threading.RLock()
 transferencias: dict[str, dict] = {}
+participacoes: dict[str, dict] = {}
 creditos_processados: dict[str, dict] = {}
-# Versões específicas das contas e resultados de operações offline duram a
-# sessão do processo, assim como as próprias contas.
+# Versões e resultados offline integram o mesmo snapshot das contas.
 versoes_contas: dict[int, list[int]] = {}
 sincronizacoes: dict[str, dict] = {}
 # Fonte de verdade dos eventos bancários quando o Postgres está ativo.
@@ -59,11 +59,11 @@ def _snapshot():
     return copy.deepcopy({"contas": contas, "transferencias": transferencias,
         "creditos_processados": creditos_processados, "versoes_contas": versoes_contas,
         "sincronizacoes": sincronizacoes, "outbox": outbox, "vetor": vetor,
-        "historico_bancario": historico_bancario})
+        "participacoes": participacoes, "historico_bancario": historico_bancario})
 
 
 def _restaurar(dados, restaurar_vetor=True):
-    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox"):
+    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox", "participacoes"):
         alvo = globals()[nome]
         alvo.clear()
         valores = dados.get(nome, {})

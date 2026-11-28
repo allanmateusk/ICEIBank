@@ -18,6 +18,7 @@ const usuarioApi = `api_${randomUUID().replaceAll('-', '')}`;
 const usuarioTela = `ui_${randomUUID().replaceAll('-', '')}`;
 const senhaTeste = `teste_${randomUUID()}`;
 const databaseUrl = `postgresql://iceibank:iceibank-dev@127.0.0.1:5434/iceibank?options=-csearch_path%3D${schema}`;
+const tokenInterno = randomUUID();
 const portaBase = 14600;
 const pasta = path.join(agenciaDir, "data", vhost);
 const evidencia = process.env.EVIDENCIAS_DIR || path.join(repo, "evidencias", "sprint2");
@@ -87,6 +88,8 @@ async function iniciar(id) {
       env: {
           ...process.env,
           AGENCIA_ID: String(id),
+          TOKEN_INTERNO: tokenInterno,
+          ESTADO_DIR: pasta,
           OFFSET: String(portaBase - 4000),
           PASTA_DADOS: pasta,
           PYTHONUNBUFFERED: "1",

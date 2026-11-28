@@ -47,8 +47,7 @@ def depositar(id_conta: int, dados: ValorIn) -> dict:
 def sacar(id_conta: int, dados: ValorIn) -> dict:
     with estado.transacao():
         conta = _conta(id_conta)
-        if conta["saldo"] < dados.valor:
-            raise HTTPException(400, "Saldo insuficiente.")
+        versao_conta.exigir_disponivel(conta, dados.valor)
         novo_saldo = round(conta["saldo"] - dados.valor, 2)
         estado.registro.registrar("SAQUE", estado.relogio.evento_local(),
                                  {"id": id_conta, "valor": dados.valor, "novoSaldo": novo_saldo})
