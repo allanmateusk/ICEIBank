@@ -137,6 +137,23 @@ class IntegracaoTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"Status {esperado} nao observado: {resposta.text}")
 
+    def test_migracao_snapshot_sprint3(self):
+        from tempfile import TemporaryDirectory
+        from psycopg.types.json import Jsonb
+
+        # O schema e o diretório pertencem exclusivamente a este ensaio.
+        legado = {"contas": {"1": {"id": 1, "saldo": 25}}, "vetor": [0, 2, 0],
+                  "outbox": {"pendente": {"routing_key": "agencia.0.creditar"}}}
+        with TemporaryDirectory() as pasta, psycopg.connect(self.database_url, autocommit=True) as conn:
+            conn.execute("INSERT INTO estado_bancario VALUES (%s, %s)", (1, Jsonb(legado)))
+            env = {**os.environ, "ESTADO_DIR": pasta, "DATABASE_URL": self.database_url, "AGENCIA_ID": "1"}
+            comando = [sys.executable, "-m", "src.migrar_estado"]
+            subprocess.run(comando, cwd=RAIZ, env=env, check=True, capture_output=True)
+            destino = Path(pasta) / "estado-1.json"
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), legado)
+            self.assertNotEqual(subprocess.run(comando, cwd=RAIZ, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), legado)
+
     def test_01_transferencia_real(self):
         self.criar(300)
         self.criar(301, 10)
