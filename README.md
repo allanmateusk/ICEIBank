@@ -2,7 +2,7 @@
 
 ## Sprint 4 — transferência por 2PC
 
-A configuração dos volumes, a migração da Sprint 3 e os testes do participante estão no [guia de execução e dos cenários de falha](docs/sprint4.md).
+As três agências persistem os votos e saldos em volumes e encaminham cada transferência à coordenadora eleita pelo Bully. Uma outbox entrega as decisões ao SNS. O LocalStack gera comprovantes de COMMIT e ABORT, consultáveis por `txId`. [Execução e reprodução dos ensaios](docs/sprint4.md) · [Resultados e evidências](RESPOSTAS.md#sprint-4--semana-3)
 
 ## Sprint 3 em desenvolvimento
 
@@ -15,7 +15,7 @@ Projeto individual de Allan Mateus: banco acadêmico dividido em três agências
 A sprint1 está preservada no commit `sprint1`. Esta sprint2 evolui essa base com
 RabbitMQ, relógio vetorial, confirmação de crédito e frontend próprio.
 
-## Stack e funcionamento
+## Stack e funcionamento na Sprint 2
 
 - Python 3.12+, FastAPI, Pydantic, PyJWT e aio-pika.
 - React 18, Vite 8, interface escura com verde e navegação lateral.

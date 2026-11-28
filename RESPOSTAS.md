@@ -562,3 +562,38 @@ Os PNGs mostram a leitura da transcrição real em PowerShell. Cada trecho inclu
 2. Um vetor transportado no preparo ou na decisão liga envio e recebimento mesmo com relógios de parede divergentes. Os votos das duas agências podem ser concorrentes entre si, mas a decisão COMMIT precisa ocorrer depois de ambos. No cenário 5, os logs das duas agências registraram a espera independente pela mesma coordenadora.
 
 O Codex apoiou a implementação, os ensaios de falha e a elaboração deste registro. Os resultados numéricos acima vêm da execução em Docker.
+
+## Sprint 4 · Semana 3
+
+### Comprovantes no LocalStack
+
+O ensaio de 28/11/2026 usou três agências em Docker e LocalStack Community 4.14.0. As duas Lambdas Python foram invocadas dentro do emulador. A transferência de R$ 30 gerou um comprovante COMMIT. A tentativa de R$ 1.000, com saldo insuficiente, retornou 422 e gerou um comprovante ABORT. Para cada caso, o ensaio confrontou o JSON no S3 com a resposta da API e conferiu o resultado, a chave S3 e o valor no DynamoDB. Uma consulta com UUID desconhecido retornou 404. [Saúde dos serviços](evidencias/sprint4/localstack-saude.png) · [S3 e DynamoDB](evidencias/sprint4/comprovante-s3-dynamo.png) · [API Gateway](evidencias/sprint4/api-comprovante.png)
+
+### Funcionalidade adicional · Outbox do SNS
+
+A líder grava a decisão e o evento na mesma transação local. Cada evento inclui o UUID e o instante da decisão. Um publicador assíncrono lê as pendências, espera a assinatura da fila estar disponível e remove o evento em uma nova transação após a confirmação do SNS. No teste que simula a falha dessa última gravação, a reinicialização recuperou a pendência e produziu duas publicações idênticas.
+
+| Falha provocada | Resultado bancário | Resultado do comprovante |
+| --- | --- | --- |
+| LocalStack parado, seguido de reinício da coordenadora | R$ 10 retornaram HTTP 200. Contas com R$ 60 e R$ 80, reservas zeradas | O evento `80c9bf9f-3276-487a-bed2-bacb43336b57` ficou em disco após `NUVEM_PUBLICACAO_FALHOU`. Ao religar a nuvem, a API devolveu 200 para esse UUID e a outbox ficou sem essa pendência. |
+| Participante caiu depois de votar, com SNS ativo | HTTP 422, ABORT. Saldos 60 e 80 | A API devolveu ABORT para `326d7664-3496-4ab6-b2c8-c31312ed7269`. |
+| Coordenadora caiu antes de decidir, com SNS ativo | HTTP 503, depois ABORT presumido. Saldos 60 e 80 | A API devolveu ABORT para `e0b73d54-4a13-4b23-8964-6abc2197c6fb`. |
+| Coordenadora caiu após gravar a decisão, com SNS ativo | HTTP 503, depois COMMIT. Saldos 55 e 85 | A API devolveu COMMIT para `e5935e6a-43ff-4e0b-87c5-41aaea570555`. |
+
+A soma das duas contas permaneceu R$ 140 nas verificações após a recuperação, sempre com reservas zeradas. Um comprovante entregue antes da parada devolveu 404 depois do reinício do LocalStack. Nesta instalação o armazenamento emulado é efêmero. O volume da coordenadora conservou os eventos que ainda aguardavam publicação. [Transferência sem nuvem](evidencias/sprint4/nuvem-fora-do-ar.png) · [Recuperação da outbox](evidencias/sprint4/outbox-sns-recuperada.png) · [Transcrição completa](evidencias/sprint4/nuvem-semana3.txt)
+
+### Nuvem e serverless (10.4)
+
+1. Em `gravar`, o UUID determina tanto a chave do objeto quanto a chave primária da tabela. A escrita condicional no S3 preserva o primeiro conteúdo. Se ele já existir, a função compara os bytes e prossegue para completar o índice. A escrita condicional no DynamoDB também compara o registro existente. Se o processo cair entre as gravações, a próxima entrega completa o índice. No ensaio de reentrega, o objeto conservou o ETag e a data de modificação. [Implementação do gerador](serverless/gerar-comprovante/handler.py)
+2. Uma exceção que escape do handler faz o lote inteiro ser considerado falho. Com `ReportBatchItemFailures`, o consumidor confirma os itens processados e pode repetir apenas os identificadores retornados. A invocação com um comprovante repetido e um corpo inválido devolveu apenas `invalida` em `batchItemFailures`. [Tratamento de falhas em lotes SQS](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)
+3. Perder o evento depois de decidir deixaria o cliente sem comprovante para uma operação já efetivada. A outbox associa a decisão e a intenção de publicar à mesma gravação durável. Uma queda entre a confirmação do SNS e a remoção local ainda permite duplicatas. O gerador resolve essa janela com idempotência por UUID. [Publicador das agências](agencia/src/services/eventos_nuvem.py) · [Padrão transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+4. Cada agência mantém identidade, volume, reservas e tarefas de recuperação. Um processo de longa duração facilita reentregar decisões de coordenadoras anteriores e atender participantes bloqueados. Sustentar esses processos consome recursos mesmo em repouso. O comprovante é uma tarefa curta por evento, com estado externo no S3 e DynamoDB. A fila absorve picos e permite aumentar consumidores, com custo de invocação e possível atraso de partida. Colocar o 2PC inteiro em uma única invocação exigiria externalizar o estado e reagendar cada espera, pois uma reserva pode durar mais que a execução da função.
+5. O ensaio comprovou a integração funcional no emulador. Uma conta AWS pode aplicar políticas IAM e limites de concorrência que impeçam uma invocação ou atrasem a fila. Latência regional, custo de requisições e acesso autorizado ao comprovante precisariam ser avaliados com a configuração de implantação.
+
+### Conferência das evidências
+
+Os PNGs registram a consulta, em PowerShell, às transcrições das execuções. O horário do ensaio acompanha cada trecho. Na conferência final, a agência 0 manteve saldo 100, reservado 80 e disponível 20 após reiniciar. A rota interna devolveu 401 sem o segredo e 200 com ele. A consulta pública da líder devolveu 200. [Três agências](evidencias/sprint4/compose-up.png) · [Persistência no volume](evidencias/sprint4/persistencia-volume.png) · [Token interno](evidencias/sprint4/token-interno-401.png) · [Transcrição](evidencias/sprint4/base-semana1.txt)
+
+Na branch final, passaram 62 testes Python e 15 testes Flutter. No frontend, lint e build concluíram com sucesso. O teste de ponta a ponta no Edge usou três agências e verificou cadastro, COMMIT, ABORT, histórico e apresentação em largura móvel. A validação móvel desta semana usou a suíte Flutter em Windows.
+
+**Declaração de uso de IA.** O Codex auxiliou na implementação, na execução dos testes, na captura das evidências e na redação das respostas das três semanas da Sprint 4. Os identificadores, saldos e respostas HTTP acima foram obtidos na execução local com Docker Desktop.

@@ -1,4 +1,6 @@
-# Sprint 4 · Semana 1
+# Sprint 4 · Guia de execução
+
+## Semana 1
 
 O Compose usa três volumes exclusivos para contas, reservas, votos, histórico, vetor e outbox AMQP. O PostgreSQL continua atendendo o cadastro e o login. Na semana 1, a decisão era enviada manualmente ao participante. A semana 2 integra as duas fases à transferência pública.
 
@@ -72,3 +74,40 @@ O ensaio cria seu próprio projeto Compose, configura as falhas por agência e u
 Os cinco cenários foram executados duas vezes, na mesma sequência, em projetos Compose distintos. Em ambas as execuções as decisões finais foram ABORT, ABORT, ABORT, COMMIT e ABORT. A suíte do backend passou em 60 testes, incluindo novas transferências sob a líder 1 após parar a líder 2. O frontend passou em lint, build e no teste de ponta a ponta no Edge. Os 15 testes Flutter incluíram uma resposta 503 seguida de reenvio da mesma operação e 422 definitivo.
 
 Os testes da Sprint 3 que esperavam crédito posterior via RabbitMQ após um destino indisponível foram adaptados à regra de ABORT do 2PC. O backend continua testando a deduplicação de créditos AMQP antigos e a reentrega das confirmações legadas.
+
+## Semana 3 · Comprovantes e recuperação da publicação
+
+A configuração testada usa o LocalStack Community 4.14.0 e runtimes Lambda Python 3.12 iniciados pelo Docker Desktop. A porta 4566 está publicada no loopback. As credenciais AWS do Compose são fictícias. O token interno das agências pertence ao arquivo local `.env`. O token opcional do LocalStack é lido da mesma forma e entregue somente ao container do emulador. Outras versões ou modalidades de licença podem exigir autenticação. [Planos do LocalStack](https://www.localstack.cloud/pricing)
+
+Depois de configurar o segredo da semana 1, execute na raiz. O nome do projeto abaixo identifica os volumes do ensaio. Ao retomar outra instalação, preserve o nome utilizado nela.
+
+```powershell
+docker compose -p icei-semana3 up -d --build --wait
+Invoke-RestMethod http://127.0.0.1:4566/_localstack/init/ready
+docker compose -p icei-semana3 ps
+```
+
+Aguarde o script `10-iceibank.sh` aparecer como `SUCCESSFUL`. Ele provisiona o tópico SNS, a fila SQS e sua assinatura, as duas funções, o mapeamento da fila, a tabela, o bucket, as permissões e o estágio `local` do API Gateway. O Docker precisa acessar a imagem de runtime na primeira invocação. As agências podem iniciar e aceitar transferências durante essa preparação.
+
+Envie a transferência pela API bancária com JWT e guarde o UUID de `Idempotency-Key`. A resposta bancária reflete a decisão do 2PC. O comprovante fica disponível após o consumo da fila, inclusive para ABORT. Para consultar pelo identificador devolvido:
+
+```powershell
+$apiId = docker compose -p icei-semana3 exec -T localstack awslocal apigateway get-rest-apis --query "items[?name=='iceibank-comprovantes'].id | [0]" --output text
+$txId = Read-Host "txId da transferência"
+Invoke-RestMethod "http://127.0.0.1:4566/_aws/execute-api/$apiId/local/comprovantes/$txId"
+docker compose -p icei-semana3 exec -T localstack awslocal s3 ls s3://iceibank-comprovantes/comprovantes/
+```
+
+A consulta local pelo UUID dispensa autenticação. Em uma implantação bancária, a API teria de verificar a identidade e o direito de acesso à transferência. O endpoint bancário com JWT continua consultável em `GET /transferencias/{txId}`.
+
+### Reproduzir o ensaio
+
+Use o projeto exclusivo de teste iniciado acima, com as portas 4000–4002 e 4566. O ensaio cria contas de teste, interrompe o LocalStack e reinicia agências desse projeto. Nesta configuração, o reinício do LocalStack recria os recursos e descarta o conteúdo anterior de S3, SQS e DynamoDB. Os volumes bancários persistem. Uma mensagem ainda guardada na outbox volta a ser publicada quando a assinatura SNS estiver pronta. Um comprovante já entregue precisa de um backup do armazenamento para sobreviver à perda do próprio emulador.
+
+```powershell
+uv sync --project agencia --frozen
+$env:PYTHONUTF8 = "1"
+agencia/.venv/Scripts/python.exe -u scripts/comprovantes-semana3.py --projeto icei-semana3
+```
+
+O script verifica as respostas bancárias 200, 422 e 503, os objetos e índices por UUID, as consultas 200 e 404, reentrega de lote, reservas, saldos e a pendência no volume antes e depois de religar os serviços. [Execução registrada](../evidencias/sprint4/nuvem-semana3.txt)
