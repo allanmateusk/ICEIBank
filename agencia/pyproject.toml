@@ -10,6 +10,7 @@ dependencies = [
     "pyjwt>=2.10",
     "aio-pika>=9.5,<10",
     "psycopg[binary]>=3.2",
+    "boto3>=1.44.13",
 ]
 
 [tool.uv]

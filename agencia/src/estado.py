@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 # Intenções de publicação fazem parte do mesmo registro transacional que o
 # saldo. Um processo por agência é requisito do desenho atual.
 outbox: dict[str, dict] = {}
+outbox_sns: dict[str, dict] = {}
 # Um commit pode ter ocorrido mesmo se o driver reportar erro. Só o reinício
 # e leitura do banco podem reconciliar esta incerteza.
 reconciliacao_necessaria = False
@@ -59,12 +60,12 @@ def _snapshot():
         vetor = relogio.vetor.copy()
     return copy.deepcopy({"contas": contas, "transferencias": transferencias,
         "creditos_processados": creditos_processados, "versoes_contas": versoes_contas,
-        "sincronizacoes": sincronizacoes, "outbox": outbox, "vetor": vetor,
+        "sincronizacoes": sincronizacoes, "outbox": outbox, "outbox_sns": outbox_sns, "vetor": vetor,
         "coordenacoes": coordenacoes, "participacoes": participacoes, "historico_bancario": historico_bancario})
 
 
 def _restaurar(dados, restaurar_vetor=True):
-    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox", "participacoes", "coordenacoes"):
+    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox", "outbox_sns", "participacoes", "coordenacoes"):
         alvo = globals()[nome]
         alvo.clear()
         valores = dados.get(nome, {})

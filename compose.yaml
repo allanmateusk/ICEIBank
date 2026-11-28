@@ -61,6 +61,12 @@ services:
       RABBITMQ_URL: amqp://iceibank:iceibank-dev@rabbitmq:5672/
       DATABASE_URL: postgresql://iceibank:iceibank-dev@postgres:5432/iceibank
       TOKEN_INTERNO: ${TOKEN_INTERNO:?Configure TOKEN_INTERNO no .env}
+      AWS_ENDPOINT_URL: http://localstack:4566
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      SNS_TOPIC_ARN: ${SNS_TOPIC_ARN-arn:aws:sns:us-east-1:000000000000:iceibank-transferencias-concluidas}
+      SQS_COMPROVANTES_ARN: arn:aws:sqs:us-east-1:000000000000:comprovantes
       ESTADO_DIR: /app/data
       PASTA_DADOS: /app/data
       AGENCIA_ID: "0"

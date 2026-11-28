@@ -9,6 +9,7 @@ Rodar cada agência com um AGENCIA_ID diferente:
 Docs interativas: http://localhost:400X/docs
 """
 import asyncio
+import os
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import estado
 from .banco import fechar as fechar_banco
 from .banco import iniciar as iniciar_banco
-from .services import coordenador
+from .services import coordenador, eventos_nuvem
 from .rotas import router
 from .services.participante import router as participante_router
 from .controllers import transferencias_controller
@@ -37,9 +38,15 @@ async def lifespan(app):
     app.state.cliente_2pc = coordenador.novo_cliente()
     await app.state.bully.iniciar()
     manutencao = asyncio.create_task(coordenador.manutencao(app.state.cliente_2pc))
+    encerrar_sns = asyncio.Event()
+    publicador = (asyncio.create_task(eventos_nuvem.publicar_continuamente(encerrar_sns))
+                  if os.getenv("SNS_TOPIC_ARN") else None)
     try:
         yield
     finally:
+        if publicador:
+            encerrar_sns.set()
+            await publicador
         manutencao.cancel()
         with suppress(asyncio.CancelledError):
             await manutencao

@@ -8,7 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
 
-from . import participante
+from . import eventos_nuvem, participante
 from .falhas import falhar
 from .. import banco, config, estado
 from ..esquemas import TransferenciaIn
@@ -75,6 +75,7 @@ async def votar(cliente, tid, agencia, operacao):
 def gravar_decisao(tid, decisao, motivos):
     tx = estado.coordenacoes[tid]
     tx.update(estado="DECIDIDA", decisao=decisao, motivos=motivos)
+    eventos_nuvem.enfileirar(tx)
     evento("2PC_DECISAO_" + decisao, tid)
 
 
