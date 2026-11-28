@@ -44,6 +44,36 @@ def funcao(nome, role):
     return lamb.get_function_configuration(FunctionName=nome)["FunctionArn"]
 
 
+def publicar_api(role):
+    arn = funcao("consultar-comprovante", role)
+    api = cliente("apigateway")
+    nome = "iceibank-comprovantes"
+    existente = next((r for r in api.get_rest_apis()["items"] if r["name"] == nome), None)
+    api_id = (existente or api.create_rest_api(name=nome))["id"]
+    recursos = {r["path"]: r["id"] for r in api.get_resources(restApiId=api_id)["items"]}
+    pai = recursos["/"]
+    caminho = ""
+    for segmento in ("comprovantes", "{txId}"):
+        caminho += "/" + segmento
+        pai = recursos.get(caminho) or api.create_resource(restApiId=api_id, parentId=pai, pathPart=segmento)["id"]
+    metodo = {"restApiId": api_id, "resourceId": pai, "httpMethod": "GET"}
+    try:
+        api.get_method(**metodo)
+    except api.exceptions.NotFoundException:
+        api.put_method(**metodo, authorizationType="NONE")
+    api.put_integration(**metodo, type="AWS_PROXY", integrationHttpMethod="POST",
+                        uri=f"arn:aws:apigateway:{REGIAO}:lambda:path/2015-03-31/functions/{arn}/invocations")
+    lamb = cliente("lambda")
+    try:
+        lamb.add_permission(FunctionName=arn, StatementId="api-" + api_id, Principal="apigateway.amazonaws.com",
+                            Action="lambda:InvokeFunction",
+                            SourceArn=f"arn:aws:execute-api:{REGIAO}:{CONTA}:{api_id}/*/GET/comprovantes/*")
+    except lamb.exceptions.ResourceConflictException:
+        pass
+    api.create_deployment(restApiId=api_id, stageName="local")
+    return f"http://127.0.0.1:4566/_aws/execute-api/{api_id}/local/comprovantes"
+
+
 def provisionar():
     sns, sqs, s3, ddb = [cliente(s) for s in ("sns", "sqs", "s3", "dynamodb")]
     topico = sns.create_topic(Name="iceibank-transferencias-concluidas")["TopicArn"]
@@ -79,6 +109,7 @@ def provisionar():
     if not lamb.list_event_source_mappings(FunctionName=gerador, EventSourceArn=arn)["EventSourceMappings"]:
         lamb.create_event_source_mapping(FunctionName=gerador, EventSourceArn=arn, BatchSize=10,
                                          FunctionResponseTypes=["ReportBatchItemFailures"])
+    print("API de consulta:", publicar_api(role), flush=True)
     print("Gerador ativo. SNS -> SQS -> gerar-comprovante -> S3 e DynamoDB.", flush=True)
 
 

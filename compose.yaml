@@ -11,6 +11,7 @@ services:
       LAMBDA_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME}_default
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./localstack/init.sh:/etc/localstack/init/ready.d/10-iceibank.sh:ro
       - ./localstack:/scripts:ro
       - ./serverless:/serverless:ro
     healthcheck:
