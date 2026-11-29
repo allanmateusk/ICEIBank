@@ -32,6 +32,7 @@ class IntegracaoTest(unittest.TestCase):
         cls.schema = "teste_" + uuid4().hex
         cls.banco = None
         cls.processos = {}
+        cls.token_interno = str(uuid4())
         cls.arquivos = []
         cls.cliente = httpx.Client(timeout=10)
         try:
@@ -70,7 +71,7 @@ class IntegracaoTest(unittest.TestCase):
     @classmethod
     def iniciar(cls, agencia):
         env = {**os.environ, "AGENCIA_ID": str(agencia), "OFFSET": "10500",
-               "PASTA_DADOS": str(cls.pasta), "PYTHONUNBUFFERED": "1",
+               "TOKEN_INTERNO": cls.token_interno, "ESTADO_DIR": str(cls.pasta), "PASTA_DADOS": str(cls.pasta), "PYTHONUNBUFFERED": "1",
                "RABBITMQ_URL": f"amqp://iceibank:iceibank-dev@127.0.0.1:5678/{cls.vhost}"}
         env["DATABASE_URL"] = cls.database_url
         arquivo = open(cls.pasta / f"processo-{agencia}-{uuid4().hex[:6]}.log", "w", encoding="utf-8")
@@ -136,6 +137,23 @@ class IntegracaoTest(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"Status {esperado} nao observado: {resposta.text}")
 
+    def test_migracao_snapshot_sprint3(self):
+        from tempfile import TemporaryDirectory
+        from psycopg.types.json import Jsonb
+
+        # O schema e o diretório pertencem exclusivamente a este ensaio.
+        legado = {"contas": {"1": {"id": 1, "saldo": 25}}, "vetor": [0, 2, 0],
+                  "outbox": {"pendente": {"routing_key": "agencia.0.creditar"}}}
+        with TemporaryDirectory() as pasta, psycopg.connect(self.database_url, autocommit=True) as conn:
+            conn.execute("INSERT INTO estado_bancario VALUES (%s, %s)", (1, Jsonb(legado)))
+            env = {**os.environ, "ESTADO_DIR": pasta, "DATABASE_URL": self.database_url, "AGENCIA_ID": "1"}
+            comando = [sys.executable, "-m", "src.migrar_estado"]
+            subprocess.run(comando, cwd=RAIZ, env=env, check=True, capture_output=True)
+            destino = Path(pasta) / "estado-1.json"
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), legado)
+            self.assertNotEqual(subprocess.run(comando, cwd=RAIZ, env=env, capture_output=True).returncode, 0)
+            self.assertEqual(json.loads(destino.read_text(encoding="utf-8")), legado)
+
     def test_01_transferencia_real(self):
         self.criar(300)
         self.criar(301, 10)
@@ -161,46 +179,25 @@ class IntegracaoTest(unittest.TestCase):
         self.criar(304, 20)
         self.parar(1)
         resposta = self.chamada(0, "POST", "/transferencias", json={"idOrigem": 300, "idDestino": 304, "valor": 10})
-        self.assertEqual(resposta.status_code, 200, resposta.text)
-        self.assertEqual(resposta.json()["status"], "PENDENTE")
-        # O painel do RabbitMQ atualiza métricas por amostragem, não imediatamente.
-        for _ in range(80):
-            fila = self.cliente.get(f"{GESTOR}/queues/{self.vhost}/fila-agencia-1", auth=AUTH).json()
-            if fila.get("consumers") == 0 and fila.get("messages_ready", 0) >= 1:
-                break
-            time.sleep(0.2)
-        self.assertTrue(fila["durable"])
-        self.assertEqual(fila.get("consumers"), 0)
-        self.assertGreaterEqual(fila.get("messages_ready", 0), 1)
-        # A origem pode reiniciar enquanto aguarda confirmação.
-        self.parar(0)
-        self.iniciar(0)
-        tid = resposta.json()["transferenciaId"]
+        self.assertEqual(resposta.status_code, 422, resposta.text)
+        tid = resposta.json()["detail"]["txId"]
+        self.iniciar(1)
+        self.esperar_saldo(304, 20)
+        self.esperar_saldo(300, 75)
+        self.assertEqual(self.esperar_status(tid, "FALHOU")["decisao"], "ABORT")
         repetida = self.chamada(0, "POST", "/transferencias",
-            json={"idOrigem": 300, "idDestino": 304, "valor": 10},
-            headers={"Idempotency-Key": tid})
-        self.assertEqual(repetida.status_code, 200, repetida.text)
-        self.assertEqual(self.chamada(0, "GET", "/contas/300").json()["saldo"], 65)
-        self.iniciar(1)
-        resultado = self.esperar_status(tid, "CONFIRMADA")
-        self.esperar_saldo(304, 30)
-        self.parar(1)
-        self.iniciar(1)
-        self.esperar_saldo(304, 30)
-        self.assertEqual(self.chamada(0, "GET", "/contas/300").json()["saldo"], 65)
+            json={"idOrigem": 300, "idDestino": 304, "valor": 10}, headers={"Idempotency-Key": tid})
+        self.assertEqual(repetida.status_code, 422)
 
-    def test_03a_conta_inexistente_estorna_uma_vez(self):
+    def test_03a_destino_inexistente_aborta(self):
         resposta = self.chamada(0, "POST", "/transferencias",
             json={"idOrigem": 300, "idDestino": 307, "valor": 5})
-        self.assertEqual(resposta.status_code, 200, resposta.text)
-        tid = resposta.json()["transferenciaId"]
-        resultado = self.esperar_status(tid, "FALHOU")
-        self.assertTrue(resultado["estornada"])
-        self.assertEqual(self.chamada(0, "GET", "/contas/300").json()["saldo"], 65)
+        self.assertEqual(resposta.status_code, 422, resposta.text)
+        tid = resposta.json()["detail"]["txId"]
+        self.esperar_saldo(300, 75)
         self.parar(0)
         self.iniciar(0)
-        self.assertEqual(self.chamada(0, "GET", "/contas/300").json()["saldo"], 65)
-        self.assertTrue(self.chamada(0, "GET", f"/transferencias/{tid}").json()["estornada"])
+        self.assertEqual(self.esperar_status(tid, "FALHOU")["decisao"], "ABORT")
 
     def test_04_status_protegido(self):
         self.assertEqual(self.cliente.get(self.url(0) + f"/transferencias/{uuid4()}").status_code, 401)

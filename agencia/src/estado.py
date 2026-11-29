@@ -1,7 +1,7 @@
-"""Estado de uma agência, persistido em Postgres quando configurado.
+"""Estado de uma agência, persistido em arquivo ou no PostgreSQL legado.
 
 Um único processo por agência é necessário: o lock é local ao processo.
-Sem DATABASE_URL, os dados são voláteis e outbox não está disponível.
+Sem armazenamento durável configurado, os dados são voláteis.
 """
 import os
 import logging
@@ -27,9 +27,10 @@ contas: dict[int, dict] = {}
 # Controllers no threadpool e consumidor AMQP compartilham a mesma memória.
 lock = threading.RLock()
 transferencias: dict[str, dict] = {}
+coordenacoes: dict[str, dict] = {}
+participacoes: dict[str, dict] = {}
 creditos_processados: dict[str, dict] = {}
-# Versões específicas das contas e resultados de operações offline duram a
-# sessão do processo, assim como as próprias contas.
+# Versões e resultados offline integram o mesmo snapshot das contas.
 versoes_contas: dict[int, list[int]] = {}
 sincronizacoes: dict[str, dict] = {}
 # Fonte de verdade dos eventos bancários quando o Postgres está ativo.
@@ -41,6 +42,7 @@ log = logging.getLogger(__name__)
 # Intenções de publicação fazem parte do mesmo registro transacional que o
 # saldo. Um processo por agência é requisito do desenho atual.
 outbox: dict[str, dict] = {}
+outbox_sns: dict[str, dict] = {}
 # Um commit pode ter ocorrido mesmo se o driver reportar erro. Só o reinício
 # e leitura do banco podem reconciliar esta incerteza.
 reconciliacao_necessaria = False
@@ -58,12 +60,12 @@ def _snapshot():
         vetor = relogio.vetor.copy()
     return copy.deepcopy({"contas": contas, "transferencias": transferencias,
         "creditos_processados": creditos_processados, "versoes_contas": versoes_contas,
-        "sincronizacoes": sincronizacoes, "outbox": outbox, "vetor": vetor,
-        "historico_bancario": historico_bancario})
+        "sincronizacoes": sincronizacoes, "outbox": outbox, "outbox_sns": outbox_sns, "vetor": vetor,
+        "coordenacoes": coordenacoes, "participacoes": participacoes, "historico_bancario": historico_bancario})
 
 
 def _restaurar(dados, restaurar_vetor=True):
-    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox"):
+    for nome in ("contas", "transferencias", "creditos_processados", "versoes_contas", "sincronizacoes", "outbox", "outbox_sns", "participacoes", "coordenacoes"):
         alvo = globals()[nome]
         alvo.clear()
         valores = dados.get(nome, {})
@@ -85,7 +87,7 @@ def carregar():
         # Eventos Bully também avançam o vetor entre operações bancárias.
         # Recupera o maior valor observado nos logs da própria agência.
         eventos = registro.ler()
-        if banco.ativo():
+        if banco.estado_duravel():
             if dados is not None and "historico_bancario" not in dados:
                 # Compatibilidade com estado anterior: seus logs existentes
                 # não tinham uma marca de commit; preservá-los como legado não
@@ -120,7 +122,7 @@ def transacao():
             return
         anterior = _snapshot()
         _profundidade.ativa = True
-        persistente = banco.ativo()
+        persistente = banco.estado_duravel()
         lote = registro.iniciar_lote() if persistente else None
         try:
             try:

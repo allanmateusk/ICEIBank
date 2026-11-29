@@ -64,7 +64,7 @@ class Mensageria:
 
     async def _publicar_pendentes(self):
         while True:
-            if banco.ativo() and not estado.reconciliacao_necessaria:
+            if banco.estado_duravel() and not estado.reconciliacao_necessaria:
                 with estado.lock:
                     itens = list(estado.outbox.items())
                 for chave, item in itens:

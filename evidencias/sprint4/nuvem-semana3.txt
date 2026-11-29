@@ -1,0 +1,46 @@
+=== 1. Saúde do LocalStack ===
+Get-Date 2026-11-28T16:21:56.9502734-03:00
+community 4.14.0 {'sns': 'running', 'sqs': 'running', 'lambda': 'running', 's3': 'running', 'dynamodb': 'running', 'apigateway': 'running'}
+Final: inicialização da infraestrutura concluída.
+=== 2. Comprovantes no S3 e DynamoDB ===
+Get-Date 2026-11-28T16:21:57.2179925-03:00
+POST /transferencias 200 txId 388bb55c-22ad-45a9-8d58-c5b9c7c00a18 valor 30
+POST /transferencias 422 txId 0d210e2c-69b6-4867-9afc-2598eca98788 valor 1000
+S3 comprovantes/388bb55c-22ad-45a9-8d58-c5b9c7c00a18.json {"coordenador": 2, "decididaEm": "2026-11-28T19:21:57.248670+00:00", "emitidoEm": "2026-11-28T19:21:57.248670+00:00", "idDestino": 16532941, "idOrigem": 16532940, "resultado": "COMMIT", "txId": "388bb55c-22ad-45a9-8d58-c5b9c7c00a18", "valor": 30.0}
+DynamoDB comprovantes 388bb55c-22ad-45a9-8d58-c5b9c7c00a18 COMMIT valor 30
+S3 comprovantes/0d210e2c-69b6-4867-9afc-2598eca98788.json {"coordenador": 2, "decididaEm": "2026-11-28T19:21:57.281139+00:00", "emitidoEm": "2026-11-28T19:21:57.281139+00:00", "idDestino": 16532941, "idOrigem": 16532940, "resultado": "ABORT", "txId": "0d210e2c-69b6-4867-9afc-2598eca98788", "valor": 1000.0}
+DynamoDB comprovantes 0d210e2c-69b6-4867-9afc-2598eca98788 ABORT valor 1000
+Final: dois resultados indexados. Saldos [70.0, 70.0]
+=== 3. Consulta pelo API Gateway ===
+Get-Date 2026-11-28T16:22:06.2355937-03:00
+GET http://127.0.0.1:4566/_aws/execute-api/qeee4swmt2/local/comprovantes/388bb55c-22ad-45a9-8d58-c5b9c7c00a18 200 {"coordenador":2,"decididaEm":"2026-11-28T19:21:57.248670+00:00","emitidoEm":"2026-11-28T19:21:57.248670+00:00","idDestino":16532941,"idOrigem":16532940,"resultado":"COMMIT","txId":"388bb55c-22ad-45a9-8d58-c5b9c7c00a18","valor":30.0}
+GET http://127.0.0.1:4566/_aws/execute-api/qeee4swmt2/local/comprovantes/0d210e2c-69b6-4867-9afc-2598eca98788 200 {"coordenador":2,"decididaEm":"2026-11-28T19:21:57.281139+00:00","emitidoEm":"2026-11-28T19:21:57.281139+00:00","idDestino":16532941,"idOrigem":16532940,"resultado":"ABORT","txId":"0d210e2c-69b6-4867-9afc-2598eca98788","valor":1000.0}
+GET http://127.0.0.1:4566/_aws/execute-api/qeee4swmt2/local/comprovantes/5a860f6d-e6f0-40a1-b4aa-90f21bb08069 404 {"erro": "Comprovante inexistente."}
+Final: consulta por txId validada.
+=== 4. Reentrega e falha parcial ===
+Get-Date 2026-11-28T16:22:06.4398492-03:00
+Lambda real: {'batchItemFailures': [{'itemIdentifier': 'invalida'}]} | objeto preservado: "d6fa305ddeca6e0be3a6699386b468b3" 2026-11-28 19:22:05+00:00
+Final: somente o registro inválido voltou na resposta do lote.
+=== 5. Transferência com a nuvem parada ===
+Get-Date 2026-11-28T16:22:06.6744104-03:00
+LocalStack parado. Endpoint de saúde sem conexão.
+POST /transferencias 200 txId 80c9bf9f-3276-487a-bed2-bacb43336b57 valor 10
+agencia-2-1  | NUVEM_PUBLICACAO_FALHOU txId=80c9bf9f-3276-487a-bed2-bacb43336b57 erro=EndpointConnectionError
+Outbox no snapshot da coordenadora: {"idOrigem": 16532940, "idDestino": 16532941, "valor": 10.0, "txId": "80c9bf9f-3276-487a-bed2-bacb43336b57", "resultado": "COMMIT", "coordenador": 2, "decididaEm": "2026-11-28T19:22:12.157609+00:00"}
+Final: COMMIT concluído, soma 140 e reservas zero; evento pendente.
+=== 6. Outbox preservada após reiniciar a coordenadora ===
+Get-Date 2026-11-28T16:22:17.6025382-03:00
+Coordenadora reiniciada, evento ainda em disco: 80c9bf9f-3276-487a-bed2-bacb43336b57
+GET http://127.0.0.1:4566/_aws/execute-api/8xb3otilsc/local/comprovantes/80c9bf9f-3276-487a-bed2-bacb43336b57 200 {"coordenador": 2, "decididaEm": "2026-11-28T19:22:12.157609+00:00", "emitidoEm": "2026-11-28T19:22:12.157609+00:00", "idDestino": 16532941, "idOrigem": 16532940, "resultado": "COMMIT", "txId": "80c9bf9f-3276-487a-bed2-bacb43336b57", "valor": 10.0}
+Pendência após ACK do SNS: None | saldos [60.0, 80.0]
+Consulta ao comprovante anterior ao restart: 404
+Final: o mesmo txId chegou ao S3, ao DynamoDB e à API após o retorno.
+=== 7. Quedas de participante e coordenadora com SNS ativo ===
+Get-Date 2026-11-28T16:22:26.9544105-03:00
+POST /transferencias 422 txId 326d7664-3496-4ab6-b2c8-c31312ed7269 valor 5
+participante-apos-votar => ABORT | saldos [60.0, 80.0] | reservas zero
+POST /transferencias 503 txId e0b73d54-4a13-4b23-8964-6abc2197c6fb valor 5
+coordenador-antes-de-decidir => ABORT | saldos [60.0, 80.0] | reservas zero
+POST /transferencias 503 txId e5935e6a-43ff-4e0b-87c5-41aaea570555 valor 5
+coordenador-apos-decidir => COMMIT | saldos [55.0, 85.0] | reservas zero
+Final: os três resultados foram recuperados e emitiram comprovante.

@@ -501,3 +501,99 @@ pode produzir uma contagem diferente.
 **Uso de IA:** houve apoio de assistente de IA na análise, implementação e
 revisão. Os testes e limitações observados devem ser conferidos e compreendidos
 antes da apresentação e entrega.
+
+## Sprint 4 · Semana 1
+
+### Persistência e rotas internas (5.10)
+
+1. Uma queda durante a sobrescrita direta pode deixar metade de um JSON. A agência grava o snapshot em um temporário no mesmo volume, sincroniza o conteúdo, substitui o arquivo e, em Linux, sincroniza o diretório. No teste de falha de `os.replace`, os bytes do snapshot anterior permaneceram intactos e a reserva falhou antes do SIM.
+2. O volume exclusivo conserva saldo e promessa quando o container é recriado. No teste real, a agência 0 voltou com outra sessão, saldo 100, reservado 80 e disponível 20. Perder o volume pode apagar justamente o voto que a coordenadora usou para decidir COMMIT.
+3. Nesta implementação, o snapshot já guarda o vetor e a agência também lê os eventos locais durante a recuperação. Na recriação, a versão da conta se manteve. Se um nó esquecesse sua contagem depois de enviar, por exemplo, o evento [5,0,0], poderia registrar um novo evento [1,0,0] apesar de este acontecer depois. Persistir o contador e recuperar o maior valor local evita esse retrocesso.
+4. Sem o cabeçalho ou com valor incorreto, o preparo retornou 401. Com o segredo correto, retornou 200 e SIM. O segredo compartilhado permite que qualquer portador represente qualquer agência. Uma rede privada limita a exposição, e TLS mútuo permite verificar separadamente a identidade de cada par. Login e operações do usuário continuam usando JWT.
+
+### Reserva e participante (6.6)
+
+1. O voto SIM representa uma promessa durável. Se ele saísse antes da gravação, uma queda poderia fazer o nó perder uma reserva que a coordenadora já considera garantida.
+2. Preparos repetidos consultam o voto da mesma operação. Decisões repetidas reconhecem o estado final. No teste com duas contas da mesma agência, repetir o COMMIT manteve os saldos em 20 e 180 após uma transferência de 80. Isso permite repetir uma chamada cuja resposta se perdeu.
+3. Um participante preparado conhece somente o próprio voto. A coordenadora pode já ter decidido COMMIT e comunicado ao destino. O participante deve guardar a reserva até conhecer a decisão. A consulta automática à coordenadora é uma etapa da semana 2.
+4. Reservar na fase 1 conserva o saldo contábil e reduz o valor disponível. Duas requisições concorrentes de 80 contra saldo 100 produziram um SIM e um NAO. Com a reserva ativa, um saque de 21 foi recusado com 422. Após ABORT, o saldo continuou 100 e o disponível voltou a 100.
+
+**Uso de IA.** O Codex apoiou o planejamento, a implementação, a execução dos testes e a redação deste registro da semana 1.
+
+## Sprint 4 · Semana 2
+
+A transferência pública passa pela agência de origem, que vincula a chave à coordenadora eleita pelo Bully antes do encaminhamento. Uma repetição conserva esse vínculo mesmo depois de uma nova eleição. A chamada interna registra a votação, persiste a decisão no volume da coordenadora e aguarda confirmação de cada agência. O acompanhamento por JWT usa `GET /transferencias/{txId}`. O RabbitMQ continua consumindo mensagens de operações legadas.
+
+Antes de injetar falhas, a API encaminhou o pedido recebido pela agência 1 à líder. Em um ensaio complementar com o destino na própria líder 2, o envio de 30 retornou 200 COMMIT e a tentativa de 1.000 com fundos insuficientes retornou 422 ABORT. Ambas as consultas finais mostraram saldos 70 e 70 e reservas zeradas. [Logs das duas fases](evidencias/sprint4/transferencias-semana2.txt) · [COMMIT](evidencias/sprint4/2pc-commit.png) · [ABORT](evidencias/sprint4/2pc-abort.png)
+
+### Ensaio das cinco falhas
+
+Executado em 28/11/2026 com três processos em containers, volumes exclusivos e a líder 2. As únicas contas do ambiente eram 0 e 1. Cada pedido tentou transferir R$ 30 da primeira para a segunda. O script mediu as contas antes do pedido e após a confirmação final. Durante a distribuição de um COMMIT, leituras HTTP independentes podem ver momentos diferentes.
+
+| Cenário e ação | Previsão | Observação e verificação final |
+| --- | --- | --- |
+| 1. Parar a agência 1 antes do pedido e religá-la depois | Ausência de voto do destino leva a ABORT | HTTP 422. Log `2PC_VOTO_INDISPONIVEL`. A origem liberou a reserva. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 2. Derrubar a agência 1 com `participante-apos-votar` | O SIM está em disco, mas a líder não o recebe e aborta | HTTP 422. A agência 1 registrou `2PC_RESOLVIDA_POR_CONSULTA` com ABORT depois de reiniciar. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 3. Derrubar a líder com `coordenador-antes-de-decidir` | A recuperação de PREPARANDO deve presumir ABORT | HTTP 503. Log da líder `2PC_ABORTO_PRESUMIDO`. A consulta final retornou ABORT. Contas 100 e 40, soma 140, reservas 0 e 0. |
+| 4. Derrubar a líder com `coordenador-apos-decidir` | O COMMIT gravado deve sobreviver à queda | HTTP 503. Após a reentrega, `2PC_CONCLUIDA` registrou COMMIT. Reenviar a mesma chave pela agência 1 retornou HTTP 200 com o mesmo resultado. Contas 70 e 70, soma 140, reservas 0 e 0. |
+| 5. Repetir a queda antes da decisão, desativando o reinício automático da líder | Reservas e participantes permanecem bloqueados até a volta da coordenadora original | HTTP 503. Dois participantes PREPARADO e líder sem resposta. Log `2PC_BLOQUEADA_AGUARDANDO_COORDENADOR`. Com saldo 70, reservado 30 e disponível 40, o saque de 41 retornou 422. Após religar a líder, ABORT. Contas 70 e 70, soma 140, reservas 0 e 0. |
+
+Uma conexão recusada ou interrompida conta como voto ausente tão logo o erro chega. Isso explica o ABORT mesmo quando o prazo máximo de dois segundos não se esgota. A transcrição preserva os IDs completos, vetores dos logs, horários de Get-Date, saídas do observador e saldos. [Transcrição dos cinco cenários](evidencias/sprint4/cenarios-semana2.txt)
+
+Os PNGs mostram a leitura da transcrição real em PowerShell. Cada trecho inclui a data do ensaio e o identificador usado para associar o pedido, os votos e a decisão. [Queda do participante](evidencias/sprint4/falha-participante.png) · [Queda da coordenadora](evidencias/sprint4/falha-coordenador.png) · [Bloqueio e saque](evidencias/sprint4/bloqueio.png) · [Saída de transacoes.js](evidencias/sprint4/transacoes-js.png)
+
+### Coordenação (7.4)
+
+1. A líder grava a decisão antes do primeiro envio. No cenário 4 isso permitiu entregar o mesmo COMMIT após o reinício. Comunicar primeiro permitiria que uma agência creditasse enquanto a líder voltava sem memória da decisão.
+2. Na inicialização, PREPARANDO significa que nenhuma decisão podia ter sido comunicada por esta implementação. ABORT libera os participantes que votaram SIM. Presumir COMMIT poderia debitar apesar de um voto NAO do destino.
+3. Uma agência pode exercer os dois papéis. O snapshot mantém coordenações e participações separadas. A líder envia preparo e decisão ao mesmo contrato HTTP inclusive quando uma das contas é sua. Se as duas contas estiverem na mesma agência, a participação distingue DEBITO de CREDITO e aplica ambos na mesma transação local.
+4. A Sprint 3 já preservava a intenção de publicar no RabbitMQ e podia estornar. O 2PC exige o voto do destino antes de confirmar o débito. O custo observado foi o bloqueio da reserva no cenário 5, além das chamadas de votação e decisão.
+
+### Recuperação (8.7)
+
+1. SIM é uma promessa de obedecer à decisão final. No cenário 2 a agência 1 gravou SIM e, depois de reiniciar, consultou a líder e aplicou ABORT. Nenhum crédito foi aplicado.
+2. O cenário 5 mostrou perda de disponibilidade. A recusa do saque preservou a segurança da operação enquanto ainda havia dois resultados possíveis.
+3. HTTP 503 indica resultado incerto. O aplicativo deve guardar a chave e consultar o acompanhamento ou repetir exatamente o mesmo pedido. No cenário 4, tratar 503 como falha definitiva e gerar nova chave teria autorizado outra transferência.
+4. A nova líder pode iniciar operações novas. Os participantes das antigas consultam a agência identificada no preparo. Sua decisão e seus votos sobrevivem em volumes diferentes. A perda definitiva da coordenadora exigiria replicação durável da decisão e um protocolo de sucessão que impeça decisões conflitantes.
+
+### Observabilidade (9.3)
+
+1. Os registros ocupam cada vez mais espaço. Um sistema real poderia arquivar após confirmação durável de todos e conservar o resultado e a chave de idempotência durante todo o prazo de reentrega. Apagar um COMMIT enquanto houver participantes em dúvida pode fazer um status desconhecido parecer ABORT. Aqui, status desconhecido mantém o participante em dúvida.
+2. Um vetor transportado no preparo ou na decisão liga envio e recebimento mesmo com relógios de parede divergentes. Os votos das duas agências podem ser concorrentes entre si, mas a decisão COMMIT precisa ocorrer depois de ambos. No cenário 5, os logs das duas agências registraram a espera independente pela mesma coordenadora.
+
+O Codex apoiou a implementação, os ensaios de falha e a elaboração deste registro. Os resultados numéricos acima vêm da execução em Docker.
+
+## Sprint 4 · Semana 3
+
+### Comprovantes no LocalStack
+
+O ensaio de 28/11/2026 usou três agências em Docker e LocalStack Community 4.14.0. As duas Lambdas Python foram invocadas dentro do emulador. A transferência de R$ 30 gerou um comprovante COMMIT. A tentativa de R$ 1.000, com saldo insuficiente, retornou 422 e gerou um comprovante ABORT. Para cada caso, o ensaio confrontou o JSON no S3 com a resposta da API e conferiu o resultado, a chave S3 e o valor no DynamoDB. Uma consulta com UUID desconhecido retornou 404. [Saúde dos serviços](evidencias/sprint4/localstack-saude.png) · [S3 e DynamoDB](evidencias/sprint4/comprovante-s3-dynamo.png) · [API Gateway](evidencias/sprint4/api-comprovante.png)
+
+### Funcionalidade adicional · Outbox do SNS
+
+A líder grava a decisão e o evento na mesma transação local. Cada evento inclui o UUID e o instante da decisão. Um publicador assíncrono lê as pendências, espera a assinatura da fila estar disponível e remove o evento em uma nova transação após a confirmação do SNS. No teste que simula a falha dessa última gravação, a reinicialização recuperou a pendência e produziu duas publicações idênticas.
+
+| Falha provocada | Resultado bancário | Resultado do comprovante |
+| --- | --- | --- |
+| LocalStack parado, seguido de reinício da coordenadora | R$ 10 retornaram HTTP 200. Contas com R$ 60 e R$ 80, reservas zeradas | O evento `80c9bf9f-3276-487a-bed2-bacb43336b57` ficou em disco após `NUVEM_PUBLICACAO_FALHOU`. Ao religar a nuvem, a API devolveu 200 para esse UUID e a outbox ficou sem essa pendência. |
+| Participante caiu depois de votar, com SNS ativo | HTTP 422, ABORT. Saldos 60 e 80 | A API devolveu ABORT para `326d7664-3496-4ab6-b2c8-c31312ed7269`. |
+| Coordenadora caiu antes de decidir, com SNS ativo | HTTP 503, depois ABORT presumido. Saldos 60 e 80 | A API devolveu ABORT para `e0b73d54-4a13-4b23-8964-6abc2197c6fb`. |
+| Coordenadora caiu após gravar a decisão, com SNS ativo | HTTP 503, depois COMMIT. Saldos 55 e 85 | A API devolveu COMMIT para `e5935e6a-43ff-4e0b-87c5-41aaea570555`. |
+
+A soma das duas contas permaneceu R$ 140 nas verificações após a recuperação, sempre com reservas zeradas. Um comprovante entregue antes da parada devolveu 404 depois do reinício do LocalStack. Nesta instalação o armazenamento emulado é efêmero. O volume da coordenadora conservou os eventos que ainda aguardavam publicação. [Transferência sem nuvem](evidencias/sprint4/nuvem-fora-do-ar.png) · [Recuperação da outbox](evidencias/sprint4/outbox-sns-recuperada.png) · [Transcrição completa](evidencias/sprint4/nuvem-semana3.txt)
+
+### Nuvem e serverless (10.4)
+
+1. Em `gravar`, o UUID determina tanto a chave do objeto quanto a chave primária da tabela. A escrita condicional no S3 preserva o primeiro conteúdo. Se ele já existir, a função compara os bytes e prossegue para completar o índice. A escrita condicional no DynamoDB também compara o registro existente. Se o processo cair entre as gravações, a próxima entrega completa o índice. No ensaio de reentrega, o objeto conservou o ETag e a data de modificação. [Implementação do gerador](serverless/gerar-comprovante/handler.py)
+2. Uma exceção que escape do handler faz o lote inteiro ser considerado falho. Com `ReportBatchItemFailures`, o consumidor confirma os itens processados e pode repetir apenas os identificadores retornados. A invocação com um comprovante repetido e um corpo inválido devolveu apenas `invalida` em `batchItemFailures`. [Tratamento de falhas em lotes SQS](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html)
+3. Perder o evento depois de decidir deixaria o cliente sem comprovante para uma operação já efetivada. A outbox associa a decisão e a intenção de publicar à mesma gravação durável. Uma queda entre a confirmação do SNS e a remoção local ainda permite duplicatas. O gerador resolve essa janela com idempotência por UUID. [Publicador das agências](agencia/src/services/eventos_nuvem.py) · [Padrão transactional outbox](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+4. Cada agência mantém identidade, volume, reservas e tarefas de recuperação. Um processo de longa duração facilita reentregar decisões de coordenadoras anteriores e atender participantes bloqueados. Sustentar esses processos consome recursos mesmo em repouso. O comprovante é uma tarefa curta por evento, com estado externo no S3 e DynamoDB. A fila absorve picos e permite aumentar consumidores, com custo de invocação e possível atraso de partida. Colocar o 2PC inteiro em uma única invocação exigiria externalizar o estado e reagendar cada espera, pois uma reserva pode durar mais que a execução da função.
+5. O ensaio comprovou a integração funcional no emulador. Uma conta AWS pode aplicar políticas IAM e limites de concorrência que impeçam uma invocação ou atrasem a fila. Latência regional, custo de requisições e acesso autorizado ao comprovante precisariam ser avaliados com a configuração de implantação.
+
+### Conferência das evidências
+
+Os PNGs registram a consulta, em PowerShell, às transcrições das execuções. O horário do ensaio acompanha cada trecho. Na conferência final, a agência 0 manteve saldo 100, reservado 80 e disponível 20 após reiniciar. A rota interna devolveu 401 sem o segredo e 200 com ele. A consulta pública da líder devolveu 200. [Três agências](evidencias/sprint4/compose-up.png) · [Persistência no volume](evidencias/sprint4/persistencia-volume.png) · [Token interno](evidencias/sprint4/token-interno-401.png) · [Transcrição](evidencias/sprint4/base-semana1.txt)
+
+Na branch final, passaram 62 testes Python e 15 testes Flutter. No frontend, lint e build concluíram com sucesso. O teste de ponta a ponta no Edge usou três agências e verificou cadastro, COMMIT, ABORT, histórico e apresentação em largura móvel. A validação móvel desta semana usou a suíte Flutter em Windows.
+
+**Declaração de uso de IA.** O Codex auxiliou na implementação, na execução dos testes, na captura das evidências e na redação das respostas das três semanas da Sprint 4. Os identificadores, saldos e respostas HTTP acima foram obtidos na execução local com Docker Desktop.

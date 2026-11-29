@@ -87,8 +87,8 @@ async def sincronizar(dados: SincronizacaoIn, request: Request) -> dict:
             raise HTTPException(409, {"codigo": "CHAVE_REUTILIZADA", "mensagem": "UUID ja utilizado em uma transferencia."})
         if dados.tipo != "TRANSFERENCIA":
             versao_conta.validar(conta, dados.vetorBase, dados.sessaoServidor)
-            if dados.tipo == "SAQUE" and conta["saldo"] < dados.valor:
-                raise HTTPException(400, "Saldo insuficiente.")
+            if dados.tipo == "SAQUE":
+                versao_conta.exigir_disponivel(conta, dados.valor)
             sinal = 1 if dados.tipo == "DEPOSITO" else -1
             novo_saldo = round(conta["saldo"] + sinal * dados.valor, 2)
             # Uma falha ao gravar o evento não pode alterar o saldo sem

@@ -8,14 +8,18 @@ Rodar cada agência com um AGENCIA_ID diferente:
 
 Docs interativas: http://localhost:400X/docs
 """
-from contextlib import asynccontextmanager
+import asyncio
+import os
+from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import estado
 from .banco import fechar as fechar_banco
 from .banco import iniciar as iniciar_banco
+from .services import coordenador, eventos_nuvem
 from .rotas import router
+from .services.participante import router as participante_router
 from .controllers import transferencias_controller
 from .services.mensageria import Mensageria
 from .services.bully import Bully, router as bully_router
@@ -25,16 +29,29 @@ from .services.bully import Bully, router as bully_router
 async def lifespan(app):
     iniciar_banco()
     estado.carregar()
+    coordenador.recuperar()
     broker = Mensageria(estado.ID_AGENCIA, transferencias_controller.consumir)
     app.state.mensageria = broker
     transferencias_controller.broker_ativo = broker
     await broker.iniciar()
     app.state.bully = Bully(estado.ID_AGENCIA, estado.relogio, estado.registro)
+    app.state.cliente_2pc = coordenador.novo_cliente()
     await app.state.bully.iniciar()
+    manutencao = asyncio.create_task(coordenador.manutencao(app.state.cliente_2pc))
+    encerrar_sns = asyncio.Event()
+    publicador = (asyncio.create_task(eventos_nuvem.publicar_continuamente(encerrar_sns))
+                  if os.getenv("SNS_TOPIC_ARN") else None)
     try:
         yield
     finally:
+        if publicador:
+            encerrar_sns.set()
+            await publicador
+        manutencao.cancel()
+        with suppress(asyncio.CancelledError):
+            await manutencao
         await app.state.bully.fechar()
+        await app.state.cliente_2pc.aclose()
         await broker.fechar()
         fechar_banco()
 
@@ -56,6 +73,8 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(bully_router)
+app.include_router(participante_router)
+app.include_router(coordenador.router)
 
 
 @app.get("/", tags=["meta"])

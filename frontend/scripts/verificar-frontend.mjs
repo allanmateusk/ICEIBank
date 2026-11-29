@@ -18,6 +18,7 @@ const usuarioApi = `api_${randomUUID().replaceAll('-', '')}`;
 const usuarioTela = `ui_${randomUUID().replaceAll('-', '')}`;
 const senhaTeste = `teste_${randomUUID()}`;
 const databaseUrl = `postgresql://iceibank:iceibank-dev@127.0.0.1:5434/iceibank?options=-csearch_path%3D${schema}`;
+const tokenInterno = randomUUID();
 const portaBase = 14600;
 const pasta = path.join(agenciaDir, "data", vhost);
 const evidencia = process.env.EVIDENCIAS_DIR || path.join(repo, "evidencias", "sprint2");
@@ -87,6 +88,8 @@ async function iniciar(id) {
       env: {
           ...process.env,
           AGENCIA_ID: String(id),
+          TOKEN_INTERNO: tokenInterno,
+          ESTADO_DIR: pasta,
           OFFSET: String(portaBase - 4000),
           PASTA_DADOS: pasta,
           PYTHONUNBUFFERED: "1",
@@ -339,7 +342,7 @@ try {
     .join("\n");
   await capturarRelatorio(
     "transferencia-assincrona.png",
-    "Transferência assíncrona — publicação, crédito e confirmação",
+    "Transferência 2PC — votos, decisão e confirmação",
     logEventos,
   );
   await api(1, "POST", "/contas", {
@@ -356,63 +359,22 @@ try {
   await page.getByLabel("Valor (R$)", { exact: true }).fill("10,00");
   await page.getByRole("button", { name: "Revisar transferência" }).click();
   await page.getByRole("button", { name: "Confirmar envio" }).click();
-  await page
-    .locator(".acompanhamento .badge")
-    .filter({ hasText: "Aguardando crédito" })
-    .waitFor();
-  await page.screenshot({
-    path: path.join(evidencia, "frontend-pendente.png"),
-    fullPage: true,
-  });
-  let fila;
-  for (let i = 0; i < 80; i++) {
-    fila = await management("GET", `/queues/${vhost}/fila-agencia-1`);
-    if (fila.consumers === 0 && fila.messages_ready >= 1) break;
-    await sleep(200);
-  }
-  assert.equal(fila.consumers, 0);
-  assert(fila.messages_ready >= 1);
+  await page.locator(".acompanhamento .badge").filter({ hasText: "Crédito não aplicado" }).waitFor();
   await iniciar(1);
-  await page
-    .locator(".acompanhamento .badge")
-    .filter({ hasText: "Crédito confirmado" })
-    .waitFor();
-  assert.equal((await api(1, "GET", "/contas/304")).saldo, 30);
-  await page.screenshot({
-    path: path.join(evidencia, "frontend-confirmada-apos-reinicio.png"),
-    fullPage: true,
-  });
-  await capturarRelatorio(
-    "resiliencia-fila.png",
-    "Resiliência — mensagem e conta preservadas no reinício",
-    `Agência 1 desligada: consumidores=${fila.consumers}, mensagens prontas=${fila.messages_ready}, fila durável=${fila.durable}\n${Object.values(
-      saidas,
-    )
-      .join("\n")
-      .split("\n")
-      .filter((l) =>
-        /TRANSFERENCIA_CREDITO_REMOTO|CONFIRMACAO_RECEBIDA|TRANSFERENCIA_DEBITO/.test(
-          l,
-        ),
-      )
-      .join("\n")}`,
-  );
-  // Conta remota inexistente: confirmar que o estorno aparece como entrada e
-  // que o saldo do resumo é atualizado depois do resultado assíncrono.
+  assert.equal((await api(1, "GET", "/contas/304")).saldo, 20);
   const saldoAntesEstorno = (await api(0, "GET", "/contas/300")).saldo;
   await page.getByLabel("Conta de destino", { exact: true }).fill("307");
   await page.getByLabel("Valor (R$)", { exact: true }).fill("4,00");
   await page.getByRole("button", { name: "Revisar transferência" }).click();
   await page.getByRole("button", { name: "Confirmar envio" }).click();
   await page.locator(".acompanhamento .badge").filter({ hasText: "Crédito não aplicado" }).waitFor();
-  await page.getByText("O valor foi estornado para a conta de origem.").waitFor();
+  await page.getByText("Transferência abortada. Os saldos foram preservados.").waitFor();
   await page.locator("nav").getByRole("button", { name: "Resumo", exact: true }).click();
   const saldoFormatado = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(saldoAntesEstorno);
   await page.locator(".saldo-valor").filter({ hasText: saldoFormatado }).waitFor();
   await page.locator("nav").getByRole("button", { name: "Histórico", exact: true }).click();
-  await page.locator(".movimentacao").filter({ hasText: "Estorno de transferência" }).filter({ hasText: "+ R$ 4,00" }).waitFor();
-  // Regressões: histórico local e recuperação de resposta perdida sem novo débito.
-  await api(0, "POST", "/transferencias", {
+  assert.equal(await page.locator(".movimentacao").filter({ hasText: "Estorno de transferência" }).count(), 0);
+  const local = await api(0, "POST", "/transferencias", {
     idOrigem: 300,
     idDestino: 303,
     valor: 5,
@@ -422,7 +384,7 @@ try {
   const tiposLocais = (h) =>
     h.eventos
       .filter(
-        (e) => e.detalhes.idOrigem === 300 && e.detalhes.idDestino === 303,
+        (e) => e.detalhes.transferenciaId === local.txId,
       )
       .map((e) => e.tipo);
   assert.deepEqual(tiposLocais(hOrigem), ["TRANSFERENCIA_DEBITO"]);
@@ -553,7 +515,7 @@ try {
     ),
   );
   console.log(
-    "OK: frontend real + 3 agências + RabbitMQ; cadastro, confirmações, pendência, histórico, viewport móvel e evidências verificadas.",
+    "OK: frontend real + 3 agências; cadastro, COMMIT, ABORT, histórico, viewport móvel e evidências verificadas.",
   );
 } finally {
   if (browser) await browser.close();

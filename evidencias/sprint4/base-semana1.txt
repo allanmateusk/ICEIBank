@@ -1,0 +1,22 @@
+=== 1. Agências em execução ===
+Get-Date 2026-11-28T16:23:44.2178676-03:00
+PS> docker compose -p icei-semana3 ps agencia-0 agencia-1 agencia-2
+NAME                       IMAGE                    COMMAND                  SERVICE     CREATED              STATUS                        PORTS
+icei-semana3-agencia-0-1   icei-semana3-agencia-0   "sh -c 'exec python …"   agencia-0   4 minutes ago        Up 4 minutes (healthy)        127.0.0.1:4000->4000/tcp
+icei-semana3-agencia-1-1   icei-semana3-agencia-1   "sh -c 'exec python …"   agencia-1   About a minute ago   Up About a minute (healthy)   127.0.0.1:4001->4001/tcp
+icei-semana3-agencia-2-1   icei-semana3-agencia-2   "sh -c 'exec python …"   agencia-2   27 seconds ago       Up 25 seconds (healthy)       127.0.0.1:4002->4002/tcp
+Final: consulta ao Docker Compose.
+=== 2. Reinício preserva saldo e reserva no volume ===
+Get-Date 2026-11-28T16:23:44.3640131-03:00
+Antes: {"id":34123647,"nomeAluno":"Teste de volume","saldo":100.0,"reservado":80.0,"disponivel":20.0,"vetorVersao":[55,70,134],"vetorAtual":[56,70,134],"sessaoServidor":"a25bedcc-a803-4918-9582-1211838da3f6"}
+PS> docker compose -p icei-semana3 restart agencia-0
+ Container icei-semana3-agencia-0-1 Restarting
+ Container icei-semana3-agencia-0-1 Started
+Depois: {"id":34123647,"nomeAluno":"Teste de volume","saldo":100.0,"reservado":80.0,"disponivel":20.0,"vetorVersao":[55,70,134],"vetorAtual":[64,70,137],"sessaoServidor":"1cd74734-6c20-4dc0-a670-4fc8c8b6981a"}
+Final: saldo e promessa preservados. Reserva liberada ao encerrar o ensaio.
+=== 3. Autenticação das rotas internas ===
+Get-Date 2026-11-28T16:23:45.8898755-03:00
+GET /2pc/transacoes sem token | HTTP 401 | {"detail":"Token interno invalido."}
+GET /2pc/transacoes com token | HTTP 200
+GET /bully/lider sem token | HTTP 200
+Final: rota interna protegida e consulta pública acessível.

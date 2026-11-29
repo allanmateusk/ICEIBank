@@ -108,6 +108,35 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('transferência 2PC repete a chave após 503 e encerra após 422', (tester) async {
+    final store = MemoryStorage();
+    final operacao = jsonDecode(store.rows.first['dados'] as String) as Map<String, dynamic>;
+    operacao.addAll({'tipo': 'TRANSFERENCIA', 'destinoId': 301});
+    store.rows.first['dados'] = jsonEncode(operacao);
+    final pedidos = <String>[];
+    await tester.pumpWidget(MaterialApp(home: Banking(storage: store,
+        consultarConectividade: () async => [ConnectivityResult.wifi])));
+    await tester.pump();
+    final dynamic state = tester.state(find.byType(Banking));
+    state.usuario = 'pessoa';
+    state.account.text = '300';
+    state.api = Api('original', client: MockClient((req) async {
+      if (req.method == 'GET') return http.Response('{}', 200);
+      pedidos.add(req.body);
+      return pedidos.length == 1
+          ? http.Response('{"detail":{"status":"PENDENTE"}}', 503)
+          : http.Response('{"detail":{"decisao":"ABORT","status":"FALHOU"}}', 422);
+    }));
+    for (final esperado in ['INCERTA', 'FALHA', 'FALHA']) {
+      final Future<void> envio = state.sincronizar();
+      await tester.pump();
+      await envio;
+      expect(store.rows.single['estado'], esperado);
+    }
+    expect(pedidos, [jsonEncode(operacao), jsonEncode(operacao)]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('sessão expirada preserva operação e UUID para reenviar após login', (tester) async {
     final store = MemoryStorage();
     final pedidos = <String>[];

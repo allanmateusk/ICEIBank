@@ -7,6 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 from fastapi import HTTPException
 
+from tests.rede_2pc import configurar
 from src import estado
 from src.controllers import contas_controller, sincronizacao_controller as sync
 from src.esquemas import ValorIn
@@ -111,6 +112,7 @@ class SincronizacaoTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(estado.contas[300]["saldo"], 100)
 
     async def test_transferencia_local_replay(self):
+        self.request = configurar(self, self.temp.name)
         pedido = self.pedido(tipo="TRANSFERENCIA", destinoId=303)
         primeira = await sync.sincronizar(pedido, self.request)
         repeticao = await sync.sincronizar(pedido, self.request)
@@ -119,23 +121,17 @@ class SincronizacaoTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(estado.contas[300]["saldo"], 90)
         self.assertEqual(estado.contas[303]["saldo"], 20)
 
-    async def test_publicacao_incerta_retry_nao_duplica_debito(self):
-        class Broker:
-            disponivel = True
-            chamadas = 0
-            async def publicar(self, rota, evento):
-                self.chamadas += 1
-                raise TimeoutError("resposta perdida")
-        broker = Broker()
-        self.request.app.state.mensageria = broker
-        pedido = self.pedido(tipo="TRANSFERENCIA", destinoId=301)
-        with self.assertRaises(HTTPException) as erro:
-            await sync.sincronizar(pedido, self.request)
-        self.assertEqual(erro.exception.status_code, 502)
-        resposta = await sync.sincronizar(pedido, self.request)
-        self.assertEqual(resposta["transferencia"]["status"], "PUBLICACAO_INCERTA")
+    async def test_timeout_antes_da_coordenacao_preserva_uuid(self):
+        self.request = configurar(self, self.temp.name)
+        pedido = self.pedido(tipo="TRANSFERENCIA", destinoId=303)
+        with patch("src.controllers.transferencias_controller.enviar", side_effect=HTTPException(503)):
+            with self.assertRaises(HTTPException):
+                await sync.sincronizar(pedido, self.request)
+        self.assertEqual(estado.contas[300]["saldo"], 100)
+        for _ in range(2):
+            resposta = await sync.sincronizar(pedido, self.request)
+            self.assertEqual(resposta["transferencia"]["txId"], str(pedido.operacaoId))
         self.assertEqual(estado.contas[300]["saldo"], 90)
-        self.assertEqual(broker.chamadas, 1)
 
     async def test_concorrencia_de_mesma_versao(self):
         pedido1 = self.pedido(valor=60, tipo="SAQUE")

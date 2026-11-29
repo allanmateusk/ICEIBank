@@ -1,8 +1,8 @@
-"""Postgres local: usuários e estado bancário por agência.
-
-Sem DATABASE_URL, usuários e estado bancário são voláteis.
-"""
+"""Snapshots bancários por agência e cadastro de usuários no PostgreSQL."""
+import json
+from pathlib import Path
 import os
+from tempfile import NamedTemporaryFile
 import threading
 
 import psycopg
@@ -46,7 +46,47 @@ def _criar_tabelas(conn: psycopg.Connection) -> None:
     )
 
 
+def estado_duravel() -> bool:
+    return bool(os.getenv("ESTADO_DIR")) or ativo()
+
+
+def caminho_estado(agencia: int) -> Path:
+    return Path(os.environ["ESTADO_DIR"]) / f"estado-{agencia}.json"
+
+
+def salvar_arquivo(destino: Path, dados: dict) -> None:
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    arquivo = NamedTemporaryFile(dir=destino.parent, delete=False, mode="w", encoding="utf-8")
+    temporario = Path(arquivo.name)
+    try:
+        with arquivo:
+            json.dump(dados, arquivo, ensure_ascii=False, allow_nan=False)
+            arquivo.flush()
+            os.fsync(arquivo.fileno())
+        os.replace(temporario, destino)
+        if os.name == "posix":
+            diretorio = os.open(destino.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(diretorio)
+            finally:
+                os.close(diretorio)
+    finally:
+        temporario.unlink(missing_ok=True)
+
+
 def carregar_estado(agencia: int) -> dict | None:
+    if os.getenv("ESTADO_DIR"):
+        destino = caminho_estado(agencia)
+        if destino.exists():
+            return json.loads(destino.read_text(encoding="utf-8"))
+        legado = carregar_legado(agencia)
+        if legado is not None:
+            raise RuntimeError("Snapshot legado encontrado. Com as agências paradas, execute python -m src.migrar_estado.")
+        return None
+    return carregar_legado(agencia)
+
+
+def carregar_legado(agencia: int) -> dict | None:
     with _lock:
         if _conn is None:
             return None
@@ -55,6 +95,9 @@ def carregar_estado(agencia: int) -> dict | None:
 
 
 def salvar_estado(agencia: int, dados: dict) -> None:
+    if os.getenv("ESTADO_DIR"):
+        salvar_arquivo(caminho_estado(agencia), dados)
+        return
     with _lock:
         if _conn is None:
             return

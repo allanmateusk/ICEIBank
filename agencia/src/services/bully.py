@@ -4,10 +4,11 @@ import logging
 import os
 
 import httpx
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import config
+from ..seguranca import requer_segredo_interno
 from .relogio_vetorial import validar_vetor
 
 log = logging.getLogger(__name__)
@@ -51,7 +52,8 @@ class Bully:
         return tarefa
 
     async def iniciar(self):
-        self.cliente = httpx.AsyncClient(timeout=self.timeout, trust_env=False)
+        self.cliente = httpx.AsyncClient(timeout=self.timeout, trust_env=False,
+                                         headers={"x-token-interno": os.getenv("TOKEN_INTERNO", "")})
         self.loop = self.criar_tarefa(self.monitorar())
         await self.iniciar_eleicao('inicializacao')
 
@@ -227,7 +229,7 @@ async def lider(request: Request):
                 'emEleicao': bully.lider is None}
 
 
-@router.post('/eleicao')
+@router.post('/eleicao', dependencies=[Depends(requer_segredo_interno)])
 async def eleicao(dados: Eleicao, request: Request):
     try:
         await request.app.state.bully.receber_eleicao(dados.origemId, dados.vetorEnvio)
@@ -236,7 +238,7 @@ async def eleicao(dados: Eleicao, request: Request):
     return {'agenciaId': request.app.state.bully.id, 'resposta': 'OK'}
 
 
-@router.post('/coordenador')
+@router.post('/coordenador', dependencies=[Depends(requer_segredo_interno)])
 async def coordenador(dados: Coordenador, request: Request):
     try:
         await request.app.state.bully.receber_coordenador(dados.liderId, dados.vetorEnvio)

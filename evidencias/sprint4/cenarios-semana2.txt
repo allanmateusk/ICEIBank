@@ -1,0 +1,108 @@
+=== 1. Destino fora do ar ===
+Get-Date 2026-11-28T13:27:30.0770146-03:00
+txId=59da1a43-aaad-4e6f-a131-23a4d5d87918 | saldos iniciais=[100.0, 40.0] | reservas=[0, 0]
+POST /transferencias 422 Voto indisponível na agência 1.
+agencia-0-1  | [Vetor [9, 8, 13]] 2PC_VOTO_SIM {'txId': '59da1a43-aaad-4e6f-a131-23a4d5d87918', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 0, 'voto': 'SIM'}
+agencia-2-1  | [Vetor [10, 8, 18]] 2PC_VOTO_INDISPONIVEL {'txId': '59da1a43-aaad-4e6f-a131-23a4d5d87918', 'agencia': 1}
+agencia-2-1  | [Vetor [10, 8, 19]] 2PC_DECISAO_ABORT {'txId': '59da1a43-aaad-4e6f-a131-23a4d5d87918'}
+agencia-2-1  | [Vetor [13, 22, 42]] 2PC_CONCLUIDA {'txId': '59da1a43-aaad-4e6f-a131-23a4d5d87918', 'decisao': 'ABORT'}
+Agência 0 (http://127.0.0.1:4000)
+  [participante] 59da1a43-aaad-4e6f-a131-23a4d5d87918 DEBITO conta=0 valor=30 ABORTADO
+
+Agência 1 (http://127.0.0.1:4001)
+  Nenhuma transação correspondente.
+
+Agência 2 (http://127.0.0.1:4002)
+  [coordenador] 59da1a43-aaad-4e6f-a131-23a4d5d87918 CONCLUIDA decisão=ABORT
+Final: ABORT | saldos=[100.0, 40.0] | soma=140.0 | reservas=[0.0, 0]
+=== 2. Participante cai após votar ===
+Get-Date 2026-11-28T13:27:38.9898969-03:00
+txId=004ecbbd-d7bc-4907-adde-48a9564c1041 | saldos iniciais=[100.0, 40.0] | reservas=[0.0, 0]
+POST /transferencias 422 Voto indisponível na agência 1.
+agencia-1-1  | [Vetor [13, 29, 51]] 2PC_VOTO_SIM {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 1, 'voto': 'SIM'}
+agencia-1-1  | FALHA_INJETADA participante-apos-votar txId=004ecbbd-d7bc-4907-adde-48a9564c1041
+agencia-1-1  | [Vetor [19, 37, 63]] 2PC_RESOLVIDA_POR_CONSULTA {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041', 'decisao': 'ABORT'}
+agencia-0-1  | [Vetor [15, 24, 49]] 2PC_VOTO_SIM {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 0, 'voto': 'SIM'}
+agencia-2-1  | [Vetor [16, 24, 53]] 2PC_VOTO_INDISPONIVEL {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041', 'agencia': 1}
+agencia-2-1  | [Vetor [16, 24, 54]] 2PC_DECISAO_ABORT {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041'}
+agencia-2-1  | [Vetor [19, 41, 68]] 2PC_CONCLUIDA {'txId': '004ecbbd-d7bc-4907-adde-48a9564c1041', 'decisao': 'ABORT'}
+Agência 0 (http://127.0.0.1:4000)
+  [participante] 004ecbbd-d7bc-4907-adde-48a9564c1041 DEBITO conta=0 valor=30 ABORTADO
+
+Agência 1 (http://127.0.0.1:4001)
+  [participante] 004ecbbd-d7bc-4907-adde-48a9564c1041 CREDITO conta=1 valor=30 ABORTADO
+
+Agência 2 (http://127.0.0.1:4002)
+  [coordenador] 004ecbbd-d7bc-4907-adde-48a9564c1041 CONCLUIDA decisão=ABORT
+Final: ABORT | saldos=[100.0, 40.0] | soma=140.0 | reservas=[0.0, 0]
+=== 3. Coordenadora cai antes de decidir ===
+Get-Date 2026-11-28T13:27:47.0707126-03:00
+txId=2c646803-ef38-4b20-b558-03be5dc775e8 | saldos iniciais=[100.0, 40.0] | reservas=[0.0, 0]
+POST /transferencias 503 Resultado pendente. Consulte ou reenvie com a mesma chave.
+agencia-2-1  | FALHA_INJETADA coordenador-antes-de-decidir txId=2c646803-ef38-4b20-b558-03be5dc775e8
+agencia-2-1  | [Vetor [19, 41, 77]] 2PC_DECISAO_ABORT {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8'}
+agencia-2-1  | [Vetor [19, 41, 78]] 2PC_ABORTO_PRESUMIDO {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8'}
+agencia-2-1  | [Vetor [26, 52, 91]] 2PC_CONCLUIDA {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8', 'decisao': 'ABORT'}
+agencia-1-1  | [Vetor [19, 44, 77]] 2PC_VOTO_SIM {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 1, 'voto': 'SIM'}
+agencia-1-1  | [Vetor [26, 50, 87]] 2PC_RESOLVIDA_POR_CONSULTA {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8', 'decisao': 'ABORT'}
+agencia-0-1  | [Vetor [22, 41, 75]] 2PC_VOTO_SIM {'txId': '2c646803-ef38-4b20-b558-03be5dc775e8', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 0, 'voto': 'SIM'}
+Agência 0 (http://127.0.0.1:4000)
+  [participante] 2c646803-ef38-4b20-b558-03be5dc775e8 DEBITO conta=0 valor=30 ABORTADO
+
+Agência 1 (http://127.0.0.1:4001)
+  [participante] 2c646803-ef38-4b20-b558-03be5dc775e8 CREDITO conta=1 valor=30 ABORTADO
+
+Agência 2 (http://127.0.0.1:4002)
+  [coordenador] 2c646803-ef38-4b20-b558-03be5dc775e8 CONCLUIDA decisão=ABORT
+Final: ABORT | saldos=[100.0, 40.0] | soma=140.0 | reservas=[0.0, 0]
+=== 4. Coordenadora cai após COMMIT ===
+Get-Date 2026-11-28T13:27:55.0694997-03:00
+txId=95bf66bd-4175-4399-ae82-436a40c86f51 | saldos iniciais=[100.0, 40.0] | reservas=[0.0, 0]
+POST /transferencias 503 Resultado pendente. Consulte ou reenvie com a mesma chave.
+Reenvio da mesma chave pela agência 1: 200 COMMIT
+agencia-2-1  | [Vetor [31, 56, 103]] 2PC_DECISAO_COMMIT {'txId': '95bf66bd-4175-4399-ae82-436a40c86f51'}
+agencia-2-1  | FALHA_INJETADA coordenador-apos-decidir txId=95bf66bd-4175-4399-ae82-436a40c86f51
+agencia-2-1  | [Vetor [34, 61, 114]] 2PC_CONCLUIDA {'txId': '95bf66bd-4175-4399-ae82-436a40c86f51', 'decisao': 'COMMIT'}
+agencia-1-1  | [Vetor [26, 55, 100]] 2PC_VOTO_SIM {'txId': '95bf66bd-4175-4399-ae82-436a40c86f51', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 1, 'voto': 'SIM'}
+agencia-1-1  | [Vetor [26, 57, 100]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': '95bf66bd-4175-4399-ae82-436a40c86f51', 'coordenador': 2}
+agencia-0-1  | [Vetor [30, 52, 98]] 2PC_VOTO_SIM {'txId': '95bf66bd-4175-4399-ae82-436a40c86f51', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 0, 'voto': 'SIM'}
+Agência 0 (http://127.0.0.1:4000)
+  [participante] 95bf66bd-4175-4399-ae82-436a40c86f51 DEBITO conta=0 valor=30 COMMITADO
+
+Agência 1 (http://127.0.0.1:4001)
+  [participante] 95bf66bd-4175-4399-ae82-436a40c86f51 CREDITO conta=1 valor=30 COMMITADO
+
+Agência 2 (http://127.0.0.1:4002)
+  [coordenador] 95bf66bd-4175-4399-ae82-436a40c86f51 CONCLUIDA decisão=COMMIT
+Final: COMMIT | saldos=[70.0, 70.0] | soma=140.0 | reservas=[0.0, 0]
+=== 5. Bloqueio com a coordenadora parada ===
+Get-Date 2026-11-28T13:28:03.1257451-03:00
+txId=ec894446-1b43-4557-9e94-67993167234d | saldos iniciais=[70.0, 70.0] | reservas=[0.0, 0]
+POST /transferencias 503 Resultado pendente. Consulte ou reenvie com a mesma chave.
+Agência 0 (http://127.0.0.1:4000)
+  [participante] ec894446-1b43-4557-9e94-67993167234d DEBITO conta=0 valor=30 PREPARADO
+
+Agência 1 (http://127.0.0.1:4001)
+  [participante] ec894446-1b43-4557-9e94-67993167234d CREDITO conta=1 valor=30 PREPARADO
+
+Agência 2 (http://127.0.0.1:4002)
+  Fora do ar ou sem resposta.
+Bloqueio: saldo 70.0 reservado 30.0 disponível 40.0 | saque de 41.0 HTTP 422
+Retomando a coordenadora original.
+agencia-2-1  | FALHA_INJETADA coordenador-antes-de-decidir txId=ec894446-1b43-4557-9e94-67993167234d
+agencia-2-1  | [Vetor [34, 61, 125]] 2PC_DECISAO_ABORT {'txId': 'ec894446-1b43-4557-9e94-67993167234d'}
+agencia-2-1  | [Vetor [34, 61, 126]] 2PC_ABORTO_PRESUMIDO {'txId': 'ec894446-1b43-4557-9e94-67993167234d'}
+agencia-2-1  | [Vetor [44, 70, 137]] 2PC_CONCLUIDA {'txId': 'ec894446-1b43-4557-9e94-67993167234d', 'decisao': 'ABORT'}
+agencia-1-1  | [Vetor [34, 64, 125]] 2PC_VOTO_SIM {'txId': 'ec894446-1b43-4557-9e94-67993167234d', 'valor': 30.0, 'tipo': 'CREDITO', 'idConta': 1, 'voto': 'SIM'}
+agencia-1-1  | [Vetor [34, 66, 125]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': 'ec894446-1b43-4557-9e94-67993167234d', 'coordenador': 2}
+agencia-0-1  | [Vetor [38, 61, 123]] 2PC_VOTO_SIM {'txId': 'ec894446-1b43-4557-9e94-67993167234d', 'valor': 30.0, 'tipo': 'DEBITO', 'idConta': 0, 'voto': 'SIM'}
+agencia-0-1  | [Vetor [40, 61, 123]] 2PC_BLOQUEADA_AGUARDANDO_COORDENADOR {'txId': 'ec894446-1b43-4557-9e94-67993167234d', 'coordenador': 2}
+Agência 0 (http://127.0.0.1:4000)
+  [participante] ec894446-1b43-4557-9e94-67993167234d DEBITO conta=0 valor=30 ABORTADO
+
+Agência 1 (http://127.0.0.1:4001)
+  [participante] ec894446-1b43-4557-9e94-67993167234d CREDITO conta=1 valor=30 ABORTADO
+
+Agência 2 (http://127.0.0.1:4002)
+  [coordenador] ec894446-1b43-4557-9e94-67993167234d CONCLUIDA decisão=ABORT
+Final: ABORT | saldos=[70.0, 70.0] | soma=140.0 | reservas=[0.0, 0]
